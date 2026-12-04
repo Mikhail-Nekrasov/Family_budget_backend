@@ -78,7 +78,7 @@ public class GroupRestController {
         }
 
         GroupResponse response = groupService.createGroup(
-            request.name(), currentUser
+            request, currentUser
         );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);

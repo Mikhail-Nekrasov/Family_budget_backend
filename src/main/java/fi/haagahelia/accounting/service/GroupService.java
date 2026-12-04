@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import fi.haagahelia.accounting.api.dto.GroupDisplayPreference;
+import fi.haagahelia.accounting.api.dto.CreateGroupRequest;
 import fi.haagahelia.accounting.api.dto.GroupResponse;
 import fi.haagahelia.accounting.api.dto.GroupSyncMembership;
 import fi.haagahelia.accounting.api.dto.GroupInvitationResponse;
@@ -71,6 +72,12 @@ public class GroupService {
 
     @Transactional
     public GroupResponse createGroup(String name, User currentUser) {
+        return createGroup(new CreateGroupRequest(name, null, null, null, false), currentUser);
+    }
+
+    @Transactional
+    public GroupResponse createGroup(CreateGroupRequest request, User currentUser) {
+        String name = request.name();
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
@@ -87,14 +94,22 @@ public class GroupService {
             );
         }
 
-        subscription.requireSubscription(currentUser.getId());
-        BudgetGroup group = groupRepository.save(
-            new BudgetGroup(normalizedName, currentUser)
-        );
+        String description = request.description() == null ? "" : request.description().strip();
+        String iconKey = request.iconKey() == null ? "groups" : request.iconKey();
+        String iconColor = request.iconColor();
+        if (description.length() > 1000 || !iconKey.matches("[a-zA-Z0-9_-]{1,64}")
+                || (iconColor != null && !iconColor.matches("#[0-9A-Fa-f]{6}"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid group appearance");
+        }
 
-        membershipRepository.save(
-            new GroupMembership(group, currentUser)
-        );
+        subscription.requireSubscription(currentUser.getId());
+        BudgetGroup group = new BudgetGroup(normalizedName, currentUser);
+        group.setAppearance(description, iconKey, iconColor);
+        groupRepository.save(group);
+
+        GroupMembership membership = new GroupMembership(group, currentUser);
+        membership.setShowInPersonalBudget(Boolean.TRUE.equals(request.showInPersonalBudget()));
+        membershipRepository.save(membership);
         categoryTemplates.createForNewGroup(group);
 
         return subscription.response(group);

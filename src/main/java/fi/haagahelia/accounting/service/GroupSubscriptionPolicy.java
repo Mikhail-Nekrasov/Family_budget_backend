@@ -64,6 +64,7 @@ public class GroupSubscriptionPolicy {
             mode = hasSubscription(group.getOwner().getId()) ? GroupResponse.Mode.ACTIVE : GroupResponse.Mode.READ_ONLY;
         }
         return new GroupResponse(group.getId(), group.getName(), group.getOwner().getId(),
-            group.getCreatedAt(), group.getArchivedAt(), mode);
+            group.getCreatedAt(), group.getArchivedAt(), mode,
+            group.getDescription(), group.getIconKey(), group.getIconColor());
     }
 }

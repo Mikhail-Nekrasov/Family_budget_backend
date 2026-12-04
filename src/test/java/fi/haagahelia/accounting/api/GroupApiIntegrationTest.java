@@ -66,6 +66,26 @@ class GroupApiIntegrationTest
     }
 
     @Test
+    void createsGroupWithAppearanceAndOwnerSummaryPreference() throws Exception {
+        mockMvc.perform(post("/api/groups").with(user(owner.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name":"Road trip","description":"  Summer budget  ","iconKey":"business",
+                     "iconColor":"#365CB8","showInPersonalBudget":true}
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.description").value("Summer budget"))
+            .andExpect(jsonPath("$.iconKey").value("business"))
+            .andExpect(jsonPath("$.iconColor").value("#365CB8"));
+
+        var group = groupRepository.findAll().get(0);
+        mockMvc.perform(get("/api/groups/" + group.getId() + "/display-preference")
+                .with(user(owner.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.showInPersonalBudget").value(true));
+    }
+
+    @Test
     void createsGroupAndOwnerMembership() throws Exception {
         mockMvc.perform(post("/api/groups")
                 .with(user(owner.getUsername()))

@@ -31,6 +31,21 @@ public class BudgetGroup {
     @Column(nullable = false, length = 100)
     private String name;
 
+    @Column(nullable = false, length = 1000)
+    private String description = "";
+
+    @Column(nullable = false, length = 64)
+    private String iconKey = "groups";
+
+    @Column(length = 7)
+    private String iconColor;
+
+    public void setAppearance(String description, String iconKey, String iconColor) {
+        this.description = description;
+        this.iconKey = iconKey;
+        this.iconColor = iconColor;
+    }
+
     @Version
     private Long version;
 
