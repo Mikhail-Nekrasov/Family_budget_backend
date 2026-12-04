@@ -12,6 +12,8 @@ import fi.haagahelia.accounting.model.User;
 
 public interface GroupMembershipRepository extends JpaRepository<GroupMembership, Long> {
 
+    long countByGroup_Id(Long groupId);
+
     @Query("""
         SELECT m FROM GroupMembership m
         JOIN FETCH m.group g

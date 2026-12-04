@@ -8,6 +8,8 @@ public record GroupInvitationResponse(
     String groupName,
     String invitedUsername,
     String invitedByUsername,
-    LocalDateTime createdAt
+    LocalDateTime createdAt,
+    String groupDescription,
+    long memberCount
 ) {
 }

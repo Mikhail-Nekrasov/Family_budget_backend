@@ -305,30 +305,20 @@ public class GroupService {
             new GroupInvitation(group, recipient, currentUser)
         );
 
-        return new GroupInvitationResponse(
-            invitation.getId(),
-            group.getId(),
-            group.getName(),
-            recipient.getUsername(),
-            currentUser.getUsername(),
-            invitation.getCreatedAt()
-        );
+        return invitationResponse(invitation);
     }
 
     @Transactional(readOnly = true)
     public List<GroupInvitationResponse> getInvitations(User currentUser) {
-        return invitationRepository
-            .findByInvitedUserOrderByCreatedAtDescIdDesc(currentUser)
-            .stream()
-            .map(invitation -> new GroupInvitationResponse(
-                invitation.getId(),
-                invitation.getGroup().getId(),
-                invitation.getGroup().getName(),
-                invitation.getInvitedUser().getUsername(),
-                invitation.getInvitedBy().getUsername(),
-                invitation.getCreatedAt()
-            ))
-            .toList();
+        return invitationRepository.findByInvitedUserOrderByCreatedAtDescIdDesc(currentUser)
+            .stream().map(this::invitationResponse).toList();
+    }
+
+    private GroupInvitationResponse invitationResponse(GroupInvitation invitation) {
+        var group = invitation.getGroup();
+        return new GroupInvitationResponse(invitation.getId(), group.getId(), group.getName(),
+            invitation.getInvitedUser().getUsername(), invitation.getInvitedBy().getUsername(),
+            invitation.getCreatedAt(), group.getDescription(), membershipRepository.countByGroup_Id(group.getId()));
     }
 
     private GroupInvitation requireInvitationRecipient(

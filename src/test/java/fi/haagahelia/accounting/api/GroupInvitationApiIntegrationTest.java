@@ -50,9 +50,9 @@ class GroupInvitationApiIntegrationTest
         recipient.setRoles(Set.of());
         recipient = userRepository.saveAndFlush(recipient);
 
-        BudgetGroup group = groupRepository.save(
-            new BudgetGroup("Invitation group", owner)
-        );
+        BudgetGroup group = new BudgetGroup("Invitation group", owner);
+        group.setAppearance("Trip budget", "groups", null);
+        groupRepository.save(group);
         membershipRepository.saveAndFlush(
             new GroupMembership(group, owner)
         );
@@ -69,6 +69,8 @@ class GroupInvitationApiIntegrationTest
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.id").isNumber())
             .andExpect(jsonPath("$.groupName").value("Invitation group"))
+            .andExpect(jsonPath("$.groupDescription").value("Trip budget"))
+            .andExpect(jsonPath("$.memberCount").value(1))
             .andExpect(jsonPath("$.invitedUsername")
                 .value("group_invitation_recipient"));
 
