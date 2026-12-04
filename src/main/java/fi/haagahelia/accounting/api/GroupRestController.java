@@ -29,6 +29,8 @@ import fi.haagahelia.accounting.api.dto.SetGroupMemberRoleRequest;
 import fi.haagahelia.accounting.model.User;
 import fi.haagahelia.accounting.repository.UserRepository;
 import fi.haagahelia.accounting.service.GroupService;
+import fi.haagahelia.accounting.service.GroupOrderService;
+import fi.haagahelia.accounting.service.GroupOrderService.GroupOrder;
 import fi.haagahelia.accounting.service.GroupBudgetSnapshotService;
 
 @RestController
@@ -36,12 +38,14 @@ import fi.haagahelia.accounting.service.GroupBudgetSnapshotService;
 public class GroupRestController {
 
     private final GroupService groupService;
+    private final GroupOrderService orders;
     private final GroupBudgetSnapshotService snapshots;
     private final UserRepository userRepository;
 
     public GroupRestController(GroupService groupService,
-                               UserRepository userRepository, GroupBudgetSnapshotService snapshots) {
+                               UserRepository userRepository, GroupBudgetSnapshotService snapshots, GroupOrderService orders) {
         this.groupService = groupService;
+        this.orders = orders;
         this.snapshots = snapshots;
         this.userRepository = userRepository;
     }
@@ -93,6 +97,19 @@ public class GroupRestController {
 
         return groupService.getGroups(currentUser);
     }
+
+    @GetMapping("/order")
+    public ResponseEntity<GroupOrder> order(Authentication auth) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(orders.list(getCurrentUser(auth).getId()));
+    }
+
+    @PutMapping("/order")
+    public ResponseEntity<GroupOrder> saveOrder(Authentication auth, @RequestBody SaveGroupOrder request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(orders.save(getCurrentUser(auth).getId(), request.archived(), request.groupIds()));
+    }
+
+    public record SaveGroupOrder(boolean archived, List<Long> groupIds) {}
 
     @GetMapping("/{id}")
     public GroupResponse getGroup(
