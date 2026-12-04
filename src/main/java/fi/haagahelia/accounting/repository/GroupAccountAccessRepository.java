@@ -32,6 +32,7 @@ public interface GroupAccountAccessRepository
         FROM GroupAccountAccess access
         JOIN FETCH access.account account
         WHERE access.group.id = :groupId
+        AND access.group.archivedAt IS NULL
         AND EXISTS (
             SELECT membership.id
             FROM GroupMembership membership
@@ -59,6 +60,7 @@ public interface GroupAccountAccessRepository
         SELECT COUNT(access)
         FROM GroupAccountAccess access
         WHERE access.account.account_id = :accountId
+        AND access.group.archivedAt IS NULL
         AND access.permission IN :permissions
         AND EXISTS (
             SELECT membership.id

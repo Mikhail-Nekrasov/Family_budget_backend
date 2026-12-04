@@ -90,7 +90,7 @@ class GroupLifecycleApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
 
     @Test
-    void archiveClosesSharesButPreservesHistoryAndRestoreRequiresExplicitReopening() throws Exception {
+    void archivePausesSharesAndRestoresAccessWithoutDisclosingOperationsFromThePause() throws Exception {
         Account account = accountRepository.saveAndFlush(new Account("Personal", BigDecimal.TEN, "", owner));
         Long accountId = account.getAccount_id();
         shares.open(groupId, accountId, UUID.randomUUID(), new Open(null, false, false), owner);
@@ -108,7 +108,13 @@ class GroupLifecycleApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         assertFalse(shares.list(groupId, recipient).get(0).active());
         assertNull(shares.list(groupId, recipient).get(0).balance());
         assertEquals(1, shares.operations(groupId, share.id(), recipient, false, 0, 20).totalElements());
-        assertTrue(accessRepository.findAccess(groupId, accountId).isEmpty());
+        assertTrue(accessRepository.findAccess(groupId, accountId).isPresent());
+        mockMvc.perform(get(root() + "/accounts").with(user(recipient.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        Entry duringPause = new Entry("Private during pause", EntryType.EXPENSE, BigDecimal.ONE,
+            LocalDateTime.now(), "", category, account, owner);
+        duringPause.recordCreation(owner);
+        entryRepository.saveAndFlush(duringPause);
 
         mockMvc.perform(get(root() + "/ownership-offer").with(user(recipient.getUsername())))
             .andExpect(status().isNotFound());
@@ -128,9 +134,16 @@ class GroupLifecycleApiIntegrationTest extends AbstractGroupApiIntegrationTest {
             .andExpect(status().isOk());
 
         archive(owner, false).andExpect(status().isOk()).andExpect(jsonPath("$.archivedAt").doesNotExist());
-        var closed = shares.list(groupId, recipient).get(0);
-        assertFalse(closed.active());
-        shares.open(groupId, accountId, UUID.randomUUID(), new Open(closed.version(), false, false), owner);
-        assertTrue(shares.list(groupId, recipient).get(0).active());
+        var restored = shares.list(groupId, recipient).get(0);
+        assertTrue(restored.active());
+        assertNotNull(restored.balance());
+        assertEquals(1, shares.operations(groupId, share.id(), recipient, false, 0, 20).totalElements());
+
+        archive(owner, true).andExpect(status().isOk());
+        shares.close(groupId, share.id(), UUID.randomUUID(), owner);
+        archive(owner, false).andExpect(status().isOk());
+        assertFalse(shares.list(groupId, recipient).get(0).active());
+        assertNull(shares.list(groupId, recipient).get(0).balance());
+        assertEquals(1, shares.operations(groupId, share.id(), recipient, false, 0, 20).totalElements());
     }
 }

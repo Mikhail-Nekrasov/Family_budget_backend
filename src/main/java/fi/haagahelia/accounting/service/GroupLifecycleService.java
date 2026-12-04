@@ -123,10 +123,32 @@ public class GroupLifecycleService {
         requireOwner(group, actor);
         if (archived && group.getArchivedAt() == null) {
             group.archive(Instant.now().truncatedTo(ChronoUnit.MICROS));
-            // The grant deletion triggers close share periods and clear individual operation permissions.
-            jdbc.update("DELETE FROM group_account_access WHERE group_id = ?", groupId);
+            jdbc.update("""
+                UPDATE personal_share SET active = FALSE, version = version + 1
+                WHERE group_id = ? AND active
+                """, groupId);
+            jdbc.update("""
+                UPDATE personal_share_period period SET closed_at = ?
+                FROM personal_share share
+                WHERE period.share_id = share.id AND share.group_id = ? AND period.closed_at IS NULL
+                """, java.time.OffsetDateTime.ofInstant(group.getArchivedAt(), java.time.ZoneOffset.UTC), groupId);
         } else if (!archived && group.getArchivedAt() != null) {
             group.restore();
+            jdbc.update("""
+                WITH resumed AS (
+                    UPDATE personal_share share
+                    SET active = TRUE, version = share.version + 1,
+                        account_name = account.name, currency_code = account.currency_code, icon_key = account.icon_key
+                    FROM group_account_access grant_row JOIN account ON account.account_id = grant_row.account_id
+                    WHERE grant_row.group_id = ? AND share.group_id = grant_row.group_id
+                        AND share.source_account_id = account.account_id AND NOT share.active
+                        AND EXISTS (SELECT 1 FROM group_membership membership
+                            WHERE membership.group_id = share.group_id AND membership.user_id = share.owner_id)
+                    RETURNING share.id
+                )
+                INSERT INTO personal_share_period (share_id, opened_at)
+                SELECT id, statement_timestamp() FROM resumed
+                """, groupId);
         }
         return subscription.response(group);
     }
