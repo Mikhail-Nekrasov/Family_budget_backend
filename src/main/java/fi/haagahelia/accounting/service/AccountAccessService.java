@@ -35,15 +35,8 @@ public class AccountAccessService {
 
     @Transactional(readOnly = true)
     public boolean canEdit(Account account, User currentUser) {
-        if (isOwner(account, currentUser)) {
-            return true;
-        }
-
-        return accessRepository.countAvailableAccess(
-            account.getAccount_id(),
-            currentUser,
-            Set.of(AccountPermission.EDIT)
-        ) > 0;
+        // A private request has no group context and cannot combine grants from groups.
+        return isOwner(account, currentUser);
     }
 
     private boolean isOwner(Account account, User currentUser) {

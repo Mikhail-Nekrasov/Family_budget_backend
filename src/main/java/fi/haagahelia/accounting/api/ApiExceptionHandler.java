@@ -32,6 +32,14 @@ public class ApiExceptionHandler {
         ));
     }
 
+    @ExceptionHandler(fi.haagahelia.accounting.service.GroupVersionConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleGroupVersionConflict(
+            fi.haagahelia.accounting.service.GroupVersionConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+            "status", 409, "code", "GROUP_VERSION_CONFLICT", "message", exception.getReason(),
+            "serverVersion", exception.getServerVersion(), "serverDeleted", exception.isServerDeleted()));
+    }
+
     @ExceptionHandler(EntryVersionConflictException.class)
     public ResponseEntity<EntryVersionConflict> handleEntryVersionConflict(
             EntryVersionConflictException exception) {

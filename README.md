@@ -177,3 +177,27 @@ Run the PostgreSQL tests only:
 ```
 
 The first Testcontainers run may download additional Docker images. Starting the development database with Docker Compose is not required for these tests.
+
+## App Store subscription deployment
+
+The backend can start with the Apple integration disabled. Group writes still follow the subscription policy. On a dedicated test deployment, set `BUDGET_GROUPS_SUBSCRIPTION_ENFORCED=false` to test group features before Apple credentials are available.
+
+For an end-to-end subscription test, use a separate Heroku app and PostgreSQL database. Set `SPRING_PROFILES_ACTIVE=prod` and supply the existing database configuration before deploying. Leave subscription enforcement enabled for this test.
+
+| Heroku Config Var | Value |
+| --- | --- |
+| `APP_STORE_ENVIRONMENT` | `SANDBOX` on the test deployment and `PRODUCTION` on the live deployment |
+| `APP_STORE_BUNDLE_ID` | The iOS app's bundle identifier |
+| `APP_STORE_APP_APPLE_ID` | The app's numeric Apple ID, required in production |
+| `APP_STORE_GROUP_PRODUCT_ID` | The auto-renewable group subscription's product ID |
+| `APP_STORE_ROOT_CERTIFICATE_BASE64` | The Base64-encoded Apple root certificate |
+| `APP_STORE_PRIVATE_KEY_BASE64` | The Base64-encoded App Store Connect In-App Purchase private key (`.p8`) |
+| `APP_STORE_KEY_ID`, `APP_STORE_ISSUER_ID` | The key ID and issuer ID from App Store Connect |
+| `APP_STORE_VERIFICATION_ENABLED`, `APP_STORE_STATUS_REFRESH_ENABLED` | Set both to `true` for purchase verification and status lookup |
+| `APP_STORE_NOTIFICATIONS_ENABLED`, `APP_STORE_RECONCILIATION_ENABLED` | Set to `true` for automatic updates and periodic reconciliation |
+
+Set the private key in Heroku Config Vars and keep it out of source control and build logs. For a deployment with mounted files, use Spring properties `budget.app-store.private-key` and `budget.app-store.root-certificate` with `file:` resource URLs in place of the corresponding Base64 values.
+
+In App Store Connect, configure App Store Server Notifications V2 with the test deployment's HTTPS URL ending in `/api/subscriptions/apple/notifications`. Configure the production URL on the live deployment separately. Use the [Apple App Store Server Library setup](https://github.com/apple/app-store-server-library-java#usage) and [App Store Connect notification settings](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/enter-server-urls-for-app-store-server-notifications).
+
+Before enabling the production integration, verify that a Sandbox purchase opens group access, renewal extends it, and refund or expiry returns an existing group to read-only mode. The authenticated endpoint `GET /api/subscriptions/group-access` reports the test user's effective access.

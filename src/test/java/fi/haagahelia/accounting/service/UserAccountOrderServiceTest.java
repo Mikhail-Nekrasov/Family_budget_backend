@@ -70,7 +70,7 @@ class UserAccountOrderServiceTest {
 
         SyncCommandService commandService = new SyncCommandService(
             commandRepository,
-            jsonMapper
+            jsonMapper, org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class)
         );
 
         service = new UserAccountOrderService(

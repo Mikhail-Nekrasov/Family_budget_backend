@@ -10,6 +10,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.math.BigDecimal;
@@ -28,6 +29,41 @@ import fi.haagahelia.accounting.model.User;
 
 class GroupApiIntegrationTest
     extends AbstractGroupApiIntegrationTest {
+
+    @Test
+    void displayPreferenceIsPrivateToEachMembership() throws Exception {
+        BudgetGroup group = groupRepository.save(new BudgetGroup("Display", owner));
+        BudgetGroup otherGroup = groupRepository.save(new BudgetGroup("Other", owner));
+        User member = createUser("display_member");
+        User outsider = createUser("display_outsider");
+        membershipRepository.save(new GroupMembership(group, owner));
+        membershipRepository.save(new GroupMembership(group, member));
+        membershipRepository.saveAndFlush(new GroupMembership(otherGroup, member));
+
+        String route = "/api/groups/" + group.getId() + "/display-preference";
+        mockMvc.perform(get(route).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(false));
+        mockMvc.perform(put(route).with(user(member.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"showInPersonalBudget\":true}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(true));
+        membershipRepository.flush();
+        mockMvc.perform(get(route).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(true));
+        mockMvc.perform(get(route).with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(false));
+        mockMvc.perform(get("/api/groups/" + otherGroup.getId() + "/display-preference")
+                .with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(false));
+        mockMvc.perform(put(route).with(user(outsider.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"showInPersonalBudget\":false}"))
+            .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/groups/" + group.getId() + "/leave")
+                .with(user(member.getUsername())).with(csrf()))
+            .andExpect(status().isNoContent());
+        mockMvc.perform(get(route).with(user(member.getUsername())))
+            .andExpect(status().isForbidden());
+    }
 
     @Test
     void createsGroupAndOwnerMembership() throws Exception {

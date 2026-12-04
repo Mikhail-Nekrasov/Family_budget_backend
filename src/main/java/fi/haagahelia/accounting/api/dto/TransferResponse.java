@@ -21,6 +21,17 @@ public record TransferResponse(
     String targetCurrencyCode,
     Long version
 ) {
+    public static TransferResponse forUser(Transfer transfer, fi.haagahelia.accounting.model.User user) {
+        if (transfer.getBridgeGroup()==null) return from(transfer);
+        var from=transfer.getFromAccount(); var to=transfer.getToAccount();
+        boolean ownFrom=from.getUser()!=null && user.getId().equals(from.getUser().getId());
+        boolean ownTo=to.getUser()!=null && user.getId().equals(to.getUser().getId());
+        return new TransferResponse(transfer.getId(),ownFrom?from.getAccount_id():null,ownFrom?from.getName():"External account",
+            ownTo?to.getAccount_id():null,ownTo?to.getName():"External account",ownFrom?transfer.getAmount():null,
+            transfer.getDateTime(),transfer.getDescription(),transfer.getSyncId(),ownTo?transfer.getTargetAmount():null,
+            ownFrom?transfer.getSourceCurrencyCode():null,ownTo?transfer.getTargetCurrencyCode():null,transfer.getVersion());
+    }
+
     public static TransferResponse from(Transfer transfer) {
         var from = transfer.getFromAccount();
         var to = transfer.getToAccount();

@@ -1,0 +1,113 @@
+package fi.haagahelia.accounting.service;
+
+import java.util.*;
+import java.math.BigDecimal;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import fi.haagahelia.accounting.api.dto.CrossBudgetDtos.*;
+import fi.haagahelia.accounting.api.dto.GroupFinanceDtos.EntryState;
+import fi.haagahelia.accounting.model.*;
+import fi.haagahelia.accounting.repository.*;
+import fi.haagahelia.accounting.repository.SyncCommandRepository.CompletedCommand;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+public class CrossBudgetEntryMoveService {
+    private final CrossBudgetAccessService access;
+    private final EntryRepository entries;
+    private final CategoryRepository categories;
+    private final PersonalShareService shares;
+    private final SharedEntryService shared;
+    private final SyncCommandService commands;
+    private final GroupAuditEventRepository journal;
+    private final JdbcTemplate jdbc;
+    private final JsonMapper json;
+    public CrossBudgetEntryMoveService(CrossBudgetAccessService access,EntryRepository entries,CategoryRepository categories,
+            PersonalShareService shares,SharedEntryService shared,SyncCommandService commands,GroupAuditEventRepository journal,JdbcTemplate jdbc,JsonMapper json) {
+        this.access=access; this.entries=entries; this.categories=categories; this.shares=shares; this.shared=shared; this.commands=commands; this.journal=journal; this.jdbc=jdbc; this.json=json;
+    }
+    private static void fail(HttpStatus status,String message) { throw new ResponseStatusException(status,message); }
+    private Long shareId(Long groupId,Account a) {
+        var ids=jdbc.queryForList("SELECT id FROM personal_share WHERE group_id=? AND account_sync_id=? AND active",Long.class,groupId,a.getSyncId());
+        return ids.isEmpty()?null:ids.get(0);
+    }
+    private JsonNode groupState(Long groupId,Entry entry,User actor) {
+        if(CrossBudgetAccessService.ownedGroup(entry.getAccount(),groupId)) return json.valueToTree(state(entry));
+        Long share=shareId(groupId,entry.getAccount());
+        if(share!=null) {
+            try { return shares.entryProjection(groupId,share,entry.getSyncId(),actor).data(); }
+            catch(ResponseStatusException denied) { if(denied.getStatusCode().value()!=404) throw denied; }
+        }
+        return json.valueToTree(Map.of("syncId",entry.getSyncId(),"scope","PERSONAL_ACCOUNT"));
+    }
+    private EntryState state(Entry e) {
+        return new EntryState(e.getId(),e.getSyncId(),e.getVersion(),e.getTitle(),e.getType(),e.getAmount(),e.getDateTime(),e.getDescription(),
+            e.getAccount().getAccount_id(),e.getAccount().getName(),e.getAccount().getCurrencyCode(),e.getCategory().getCategory_id(),e.getCategory().getName(),
+            e.getCreatedBy()==null?null:e.getCreatedBy().getId(),e.getCreatedBy()==null?null:e.getCreatedBy().getUsername(),e.getRecordedAt(),e.getLastEditedBy()==null?null:e.getLastEditedBy().getId());
+    }
+    private void visibleSource(Long groupId,Entry e,User actor) {
+        if(CrossBudgetAccessService.ownedGroup(e.getAccount(),groupId) || CrossBudgetAccessService.personalOwner(e.getAccount(),actor)) return;
+        Long share=shareId(groupId,e.getAccount()); if(share==null) fail(HttpStatus.FORBIDDEN,"Source account is unavailable");
+        var projection=shares.entryProjection(groupId,share,e.getSyncId(),actor); JsonNode p=projection.data();
+        if(projection.deleted()) fail(HttpStatus.NOT_FOUND,"Entry is no longer disclosed");
+        boolean equal=p.path("title").asString().equals(e.getTitle()) && p.path("type").asString().equals(e.getType().name())
+            && p.path("amount").decimalValue().compareTo(e.getAmount())==0 && java.time.LocalDateTime.parse(p.path("dateTime").asString()).equals(e.getDateTime())
+            && Objects.equals(p.path("description").isNull()?null:p.path("description").asString(),e.getDescription());
+        if(!equal) fail(HttpStatus.CONFLICT,"The source contains private changes; its owner must confirm the move");
+    }
+    private Category targetCategory(BudgetGroup group,Account target,Move request,EntryType type,User actor) {
+        if(request.categoryId()!=null && request.defaultKey()!=null) fail(HttpStatus.BAD_REQUEST,"Choose only one target category");
+        if(target.getGroup()!=null) {
+            var choices=categories.findGroupCategories(group.getId());
+            return choices.stream().filter(c->c.getType()==type && (request.categoryId()!=null && request.categoryId().equals(c.getCategory_id())
+                    || request.categoryId()==null && request.defaultKey()!=null && request.defaultKey().equals(c.getDefaultKey())))
+                .findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a category in the target group budget"));
+        }
+        return shared.targetCategory(group,target,shareId(group.getId(),target),request.categoryId(),request.defaultKey(),type,actor);
+    }
+    private static BigDecimal signed(Entry e) { return e.getType()==EntryType.INCOME?e.getAmount():e.getAmount().negate(); }
+    private void adjust(Account a,BigDecimal delta) {
+        BigDecimal value=a.getAmount().add(delta);
+        if(value.stripTrailingZeros().precision()-value.stripTrailingZeros().scale()>36) fail(HttpStatus.BAD_REQUEST,"Balance exceeds supported range");
+        a.setAmount(value);
+    }
+    private record Key(Long groupId,UUID syncId,Move request) {}
+    @Transactional
+    public CompletedCommand move(Long groupId,UUID syncId,UUID commandId,Move request,User actor) {
+        BudgetGroup group=access.group(groupId,actor,true);
+        Entry entry=entries.findBySyncId(syncId).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Entry not found"));
+        Account from=entry.getAccount(),to=access.account(request.targetAccountId());
+        access.write(groupId,from,entry.getCreatedBy(),actor,false); access.write(groupId,to,entry.getCreatedBy(),actor,false);
+        visibleSource(groupId,entry,actor);
+        if(!CrossBudgetAccessService.ownedGroup(from,groupId) && !CrossBudgetAccessService.ownedGroup(to,groupId)
+                && shareId(groupId,from)==null && shareId(groupId,to)==null) fail(HttpStatus.FORBIDDEN,"Move has no available side in this group");
+        return commands.execute(actor.getId(),commandId,"GROUP_MOVE_ENTRY",new Key(groupId,syncId,request),200,()->{
+            JsonNode before=groupState(groupId,entry,actor);
+            if(request.expectedVersion()==null || request.expectedVersion()<0) fail(HttpStatus.BAD_REQUEST,"Expected version is required");
+            if(!request.expectedVersion().equals(entry.getVersion())) throw new GroupVersionConflictException(before);
+            if(from.getAccount_id().equals(to.getAccount_id())) fail(HttpStatus.BAD_REQUEST,"Choose a different target account");
+            if(!from.getCurrencyCode().equals(to.getCurrencyCode())) fail(HttpStatus.BAD_REQUEST,"Entry moves require the same currency");
+            Category selected=targetCategory(group,to,request,entry.getType(),actor);
+            String previous=jdbc.queryForObject("SELECT current_setting('app.personal_actor',TRUE)",String.class);
+            jdbc.queryForObject("SELECT set_config('app.personal_actor',?,true)",String.class,actor.getId().toString());
+            try {
+                adjust(from,signed(entry).negate()); adjust(to,signed(entry));
+                entry.moveToBudget(to,selected); entry.setLastEditedBy(actor); entries.flush();
+                JsonNode after=groupState(groupId,entry,actor);
+                journal.saveAndFlush(new GroupAuditEvent(group,actor,"ENTRY_MOVE",entry.getId(),entry.getSyncId(),
+                    CrossBudgetAccessService.ownedGroup(from,groupId)?from.getAccount_id():null,null,
+                    CrossBudgetAccessService.ownedGroup(to,groupId)?to.getAccount_id():null,null,
+                    json.writeValueAsString(before),json.writeValueAsString(after)));
+                jdbc.queryForObject("SELECT set_config('app.personal_actor',?,true)",String.class,previous==null?"":previous);
+                return new Moved(syncId,entry.getVersion(),to.getGroup()==null?"PERSONAL":"GROUP");
+            } catch(RuntimeException failure) {
+                try { jdbc.queryForObject("SELECT set_config('app.personal_actor',?,true)",String.class,previous==null?"":previous); }
+                catch(RuntimeException cleanup) { failure.addSuppressed(cleanup); } throw failure;
+            }
+        });
+    }
+}

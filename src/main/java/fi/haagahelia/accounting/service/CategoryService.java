@@ -77,7 +77,7 @@ public class CategoryService {
                 "Category not found"
             ));
 
-        if (category.isGlobal()
+        if (category.getUser() == null
                 || !currentUser.getId().equals(category.getUser().getId())) {
             throw new ResponseStatusException(
                 HttpStatus.FORBIDDEN,

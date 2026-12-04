@@ -19,6 +19,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
+import fi.haagahelia.accounting.api.AppStoreNotificationController;
 import fi.haagahelia.accounting.api.dto.ApiError;
 import fi.haagahelia.accounting.api.dto.AuthResponse;
 import fi.haagahelia.accounting.service.UserDetailsServiceImpl;
@@ -60,10 +61,11 @@ public class SecurityConfig {
             .securityMatcher(
                 PathPatternRequestMatcher.withDefaults().matcher("/api/**")
             )
-            // These two endpoints authenticate with an explicit mobile token, not a cookie.
+            // These endpoints authenticate with a mobile token or an Apple-signed payload.
             .csrf(csrf -> csrf.ignoringRequestMatchers(
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/restore"),
-                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/revoke")
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/revoke"),
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, AppStoreNotificationController.PATH)
             ))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
@@ -77,7 +79,8 @@ public class SecurityConfig {
                     "/api/auth/login",
                     "/api/auth/register",
                     "/api/auth/mobile/restore",
-                    "/api/auth/mobile/revoke"
+                    "/api/auth/mobile/revoke",
+                    AppStoreNotificationController.PATH
                 ).permitAll()
                 .anyRequest().authenticated()
             )

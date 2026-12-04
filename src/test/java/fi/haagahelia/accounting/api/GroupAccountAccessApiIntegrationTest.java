@@ -186,7 +186,7 @@ class GroupAccountAccessApiIntegrationTest
         accessRepository.saveAndFlush(access);
 
         assertTrue(accountAccessService.canRead(account, owner));
-        assertTrue(accountAccessService.canEdit(account, owner));
+        assertFalse(accountAccessService.canEdit(account, owner));
 
         membershipRepository.deleteByGroup_IdAndUser(group.getId(), owner);
         membershipRepository.flush();

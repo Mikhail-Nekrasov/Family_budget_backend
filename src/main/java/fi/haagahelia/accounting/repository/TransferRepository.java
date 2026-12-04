@@ -17,6 +17,11 @@ import java.time.LocalDateTime;
 
 public interface TransferRepository extends JpaRepository<Transfer, Long> {
 
+    Page<Transfer> findByGroup_IdOrderByDateTimeDescIdDesc(Long groupId, Pageable pageable);
+
+    @Query("SELECT count(t) > 0 FROM Transfer t WHERE t.fromAccount.account_id = :accountId OR t.toAccount.account_id = :accountId")
+    boolean accountHasTransfers(@Param("accountId") Long accountId);
+
     @Query("""
         SELECT t FROM Transfer t
         WHERE t.fromAccount.user = :user

@@ -14,6 +14,11 @@ import fi.haagahelia.accounting.model.User;
 
 public interface CategoryRepository extends JpaRepository<Category, Long> {
 
+    @Query("SELECT c FROM Category c WHERE c.group.id = :groupId ORDER BY c.category_id")
+    List<Category> findGroupCategories(@Param("groupId") Long groupId);
+
+    boolean existsByGroup_IdAndDefaultKey(Long groupId, String defaultKey);
+
     List<Category> findByName(String name);
     List<Category> findByType(EntryType type);
     List<Category> findByUser(User user);

@@ -43,6 +43,55 @@ public class Transfer {
     private LocalDateTime dateTime;
     private String description;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "created_by", updatable = false)
+    private User createdBy;
+
+    @Column(name = "recorded_at", updatable = false)
+    private java.time.Instant recordedAt;
+
+    public User getCreatedBy() { return createdBy; }
+    public java.time.Instant getRecordedAt() { return recordedAt; }
+
+    public void recordCreation(User actor) {
+        if (id != null || createdBy != null || recordedAt != null) {
+            throw new IllegalStateException("Operation creation metadata is already fixed");
+        }
+        if (actor == null) throw new IllegalArgumentException("Operation author is required");
+        createdBy = actor;
+        recordedAt = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    }
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "group_id", updatable = false)
+    private BudgetGroup group;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "bridge_group_id", updatable = false)
+    private BudgetGroup bridgeGroup;
+    public BudgetGroup getBridgeGroup() { return bridgeGroup; }
+    public void setBridgeGroup(BudgetGroup group) {
+        if (id != null || bridgeGroup != null || this.group != null) throw new IllegalStateException("Transfer context is immutable");
+        bridgeGroup = group;
+    }
+    public void restoreCurrencies(String source, String target) {
+        if (id != null) throw new IllegalStateException("Use account changes for a live transfer");
+        sourceCurrencyCode=source; targetCurrencyCode=target;
+    }
+    public void restoreCreation(User author, java.time.Instant recorded) {
+        if (id != null || createdBy != null || recordedAt != null) throw new IllegalStateException("Creation metadata is already fixed");
+        createdBy=author; recordedAt=recorded;
+    }
+
+    public BudgetGroup getGroup() { return group; }
+
+    public static Transfer forGroup(Account from, Account to, BigDecimal amount, String description, BudgetGroup group) {
+        if (group == null) throw new IllegalArgumentException("Group is required");
+        Transfer transfer = new Transfer(from, to, amount, description);
+        transfer.group = group;
+        return transfer;
+    }
+
     public Transfer() {}
 
     public Transfer(Account fromAccount, Account toAccount, BigDecimal amount, String description) {

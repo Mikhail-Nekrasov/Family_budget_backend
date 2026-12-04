@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -42,6 +44,22 @@ public class GroupMembership {
 
     @Column(name = "joined_at", nullable = false, updatable = false)
     private LocalDateTime joinedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "member_role", nullable = false, length = 16)
+    private GroupMemberRole role = GroupMemberRole.MEMBER;
+
+    @Column(name = "show_in_personal_budget", nullable = false)
+    private boolean showInPersonalBudget;
+
+    public void setShowInPersonalBudget(boolean showInPersonalBudget) {
+        this.showInPersonalBudget = showInPersonalBudget;
+    }
+
+    public void setRole(GroupMemberRole role) {
+        if (role == null) throw new IllegalArgumentException("Membership role is required");
+        this.role = role;
+    }
 
     public GroupMembership(BudgetGroup group, User user) {
         this.group = group;

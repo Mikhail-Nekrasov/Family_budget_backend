@@ -25,12 +25,12 @@
                 </thead>
                 <tbody>
                     <tr th:each="t : ${transfers}">
-                        <td th:text="${t.fromAccount.name}"></td>
-                        <td th:text="${t.toAccount.name}"></td>
-                        <td th:text="|${t.amount} ${t.sourceCurrencyCode}|"></td>
-                        <td th:text="|${t.targetAmount} ${t.targetCurrencyCode}|"></td>
-                        <td th:text="${#temporals.format(t.dateTime, 'yyyy-MM-dd HH:mm')}"></td>
-                        <td th:text="${t.description}"></td>
+                        <td th:text="${t.fromAccountName()}"></td>
+                        <td th:text="${t.toAccountName()}"></td>
+                        <td th:text="${t.amount() == null ? 'Private' : t.amount() + ' ' + t.sourceCurrencyCode()}"></td>
+                        <td th:text="${t.targetAmount() == null ? 'Private' : t.targetAmount() + ' ' + t.targetCurrencyCode()}"></td>
+                        <td th:text="${#temporals.format(t.dateTime(), 'yyyy-MM-dd HH:mm')}"></td>
+                        <td th:text="${t.description()}"></td>
                     </tr>
                 </tbody>
             </table>

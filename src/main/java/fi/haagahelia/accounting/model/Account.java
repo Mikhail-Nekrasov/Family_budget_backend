@@ -32,6 +32,23 @@ public class Account {
     private String name;
     private BigDecimal amount;
     private String description;
+    @Column(name = "group_color", length = 7)
+    private String groupColor;
+    public String getGroupColor() { return groupColor; }
+    public void setGroupColor(String color) {
+        if (group == null) throw new IllegalStateException("Group account is required");
+        groupColor = color;
+    }
+
+    @Column(name = "opening_balance")
+    private BigDecimal openingBalance;
+
+    public BigDecimal getOpeningBalance() { return openingBalance; }
+
+    public void setOpeningBalance(BigDecimal openingBalance) {
+        if (group == null) throw new IllegalStateException("Opening balance metadata belongs to a group account");
+        this.openingBalance = openingBalance;
+    }
 
     @Column(name = "currency_code", nullable = false, length = 3)
     private String currencyCode = "EUR";
@@ -58,6 +75,10 @@ public class Account {
     @JoinColumn(name = "user_id")
     private User user;
 
+    @ManyToOne
+    @JoinColumn(name = "group_id", updatable = false)
+    private BudgetGroup group;
+
 
     public Account() {
     }
@@ -67,6 +88,22 @@ public class Account {
         this.amount = amount;
         this.description = description;
         this.user = user;
+    }
+
+    public static Account forGroup(String name, BigDecimal amount, String description, BudgetGroup group) {
+        if (group == null) throw new IllegalArgumentException("Group is required");
+        Account account = new Account(name, amount, description, null);
+        account.group = group;
+        account.openingBalance = amount;
+        return account;
+    }
+
+    public BudgetGroup getGroup() {
+        return group;
+    }
+
+    public boolean isGroupOwned() {
+        return group != null;
     }
 
     public Long getVersion() {
@@ -134,6 +171,9 @@ public class Account {
     }
 
     public void setUser(User user) {
+        if (group != null && user != null) {
+            throw new IllegalStateException("A group account cannot have a personal owner");
+        }
         this.user = user;
     }
 

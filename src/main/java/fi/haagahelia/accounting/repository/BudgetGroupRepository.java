@@ -1,6 +1,10 @@
 package fi.haagahelia.accounting.repository;
 
 import java.util.List;
+import java.util.Optional;
+
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -11,6 +15,10 @@ import fi.haagahelia.accounting.model.BudgetGroup;
 import fi.haagahelia.accounting.model.User;
 
 public interface BudgetGroupRepository extends JpaRepository<BudgetGroup, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM BudgetGroup g WHERE g.id = :id")
+    Optional<BudgetGroup> findByIdForUpdate(@Param("id") Long id);
 
     @Query("""
         SELECT g

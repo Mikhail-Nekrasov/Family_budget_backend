@@ -1,13 +1,28 @@
 package fi.haagahelia.accounting.repository;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import fi.haagahelia.accounting.model.GroupMembership;
 import fi.haagahelia.accounting.model.User;
 
 public interface GroupMembershipRepository extends JpaRepository<GroupMembership, Long> {
+
+    @Query("""
+        SELECT m FROM GroupMembership m
+        JOIN FETCH m.group g
+        WHERE m.user = :user
+        ORDER BY g.createdAt DESC, g.id DESC
+        """)
+    List<GroupMembership> findSyncMemberships(@Param("user") User user);
+
+    Optional<GroupMembership> findByGroup_IdAndUser(Long groupId, User user);
+
+    Optional<GroupMembership> findByGroup_IdAndUser_Id(Long groupId, Long userId);
 
     boolean existsByGroup_IdAndUser(Long groupId, User user);
 

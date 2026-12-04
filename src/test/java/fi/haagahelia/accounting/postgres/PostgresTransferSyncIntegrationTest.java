@@ -97,6 +97,8 @@ class PostgresTransferSyncIntegrationTest {
         send(owner, post("/api/sync/transfers/{commandId}", UUID.randomUUID()),
             transferBody(syncId, cash, yen, "20.25", "3000", null))
             .andExpect(status().isCreated());
+        var originalCreation = jdbc.queryForMap(
+            "SELECT created_by, recorded_at FROM transfer WHERE sync_id = ?", syncId);
         send(owner, post("/api/sync/transfers/{commandId}/delete", UUID.randomUUID()),
             """
             {"syncId":"%s","expectedVersion":0}
@@ -112,6 +114,8 @@ class PostgresTransferSyncIntegrationTest {
                 .andExpect(jsonPath("$.syncId").value(syncId.toString()))
                 .andExpect(jsonPath("$.version").value(1));
         }
+        assertEquals(originalCreation, jdbc.queryForMap(
+            "SELECT created_by, recorded_at FROM transfer WHERE sync_id = ?", syncId));
         assertBalance(cash, "78.50");
         assertBalance(yen, "8100");
     }

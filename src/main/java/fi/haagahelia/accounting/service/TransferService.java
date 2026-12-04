@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import fi.haagahelia.accounting.api.dto.TransferResponse;
 import fi.haagahelia.accounting.model.Account;
+import fi.haagahelia.accounting.model.BudgetGroup;
 import fi.haagahelia.accounting.model.Transfer;
 import fi.haagahelia.accounting.model.User;
 import fi.haagahelia.accounting.repository.AccountRepository;
@@ -70,7 +71,7 @@ public class TransferService {
         return transferRepository.findVisiblePageByUser(
                 currentUser, PageRequest.of(page, size)
             )
-            .map(TransferResponse::from);
+            .map(transfer -> TransferResponse.forUser(transfer, currentUser));
     }
 
     @Transactional
@@ -118,7 +119,7 @@ public class TransferService {
 
         if (from == null || to == null
                 || !accountAccessService.canEdit(from, currentUser)
-                || !accountAccessService.canRead(to, currentUser)) {
+                || !accountAccessService.canEdit(to, currentUser)) {
             return TransferResult.INVALID_ACCOUNTS;
         }
 
@@ -128,6 +129,7 @@ public class TransferService {
         }
 
         Transfer transfer = new Transfer(from, to, amount, description);
+        transfer.recordCreation(currentUser);
         transfer.setTargetAmount(targetAmount != null ? targetAmount : amount);
         if (dateTime != null) {
             transfer.setDateTime(dateTime);
@@ -153,15 +155,35 @@ public class TransferService {
         return TransferResult.SUCCESS;
     }
 
+    Transfer createGroupTransfer(BudgetGroup group, Account from, Account to, BigDecimal amount,
+            BigDecimal targetAmount, LocalDateTime dateTime, String description, UUID syncId, User actor) {
+        TransferResult validation = validateAmounts(from, to, amount, targetAmount);
+        if (validation != TransferResult.SUCCESS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid transfer: " + validation);
+        }
+        Transfer transfer = Transfer.forGroup(from, to, amount, description, group);
+        transfer.setTargetAmount(targetAmount == null ? amount : targetAmount);
+        transfer.setDateTime(dateTime);
+        transfer.assignSyncId(syncId);
+        transfer.recordCreation(actor);
+        applyBalances(from, to, transfer.getAmount(), transfer.getTargetAmount());
+        return transferRepository.save(transfer);
+    }
+
     TransferResult updateTransfer(
             Transfer transfer, Account from, Account to, BigDecimal amount,
             @Nullable BigDecimal targetAmount, LocalDateTime dateTime, String description) {
+        return changeGroupTransfer(transfer, from, to, amount, targetAmount, dateTime, description, true);
+    }
+
+    TransferResult changeGroupTransfer(Transfer transfer, Account from, Account to, BigDecimal amount,
+            BigDecimal targetAmount, LocalDateTime dateTime, String description, boolean reversePreviousEffect) {
         TransferResult validation = validateAmounts(from, to, amount, targetAmount);
         if (validation != TransferResult.SUCCESS) {
             return validation;
         }
 
-        reverseBalances(transfer);
+        if (reversePreviousEffect) reverseBalances(transfer);
         BigDecimal credit = targetAmount != null ? targetAmount : amount;
         applyBalances(from, to, amount, credit);
         transfer.setFromAccount(from);

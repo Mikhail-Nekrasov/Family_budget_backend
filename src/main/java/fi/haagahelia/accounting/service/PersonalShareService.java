@@ -1,0 +1,195 @@
+package fi.haagahelia.accounting.service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.*;
+import org.springframework.data.domain.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import fi.haagahelia.accounting.api.dto.PersonalShareDtos.*;
+import fi.haagahelia.accounting.api.dto.EntryResponse;
+import fi.haagahelia.accounting.api.dto.PageResponse;
+import fi.haagahelia.accounting.model.*;
+import fi.haagahelia.accounting.repository.*;
+import fi.haagahelia.accounting.repository.SyncCommandRepository.CompletedCommand;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+public class PersonalShareService {
+    private final GroupSubscriptionPolicy subscription;
+    private final JdbcTemplate jdbc;
+    private final BudgetGroupRepository groups;
+    private final GroupMembershipRepository members;
+    private final AccountRepository accounts;
+    private final GroupAccountAccessRepository access;
+    private final GroupAccountOperationPermissionRepository permissions;
+    private final SyncCommandService commands;
+    private final GroupMetadataHistory history;
+    private final JsonMapper json;
+    public PersonalShareService(JdbcTemplate jdbc, BudgetGroupRepository groups, GroupMembershipRepository members,
+            AccountRepository accounts, GroupAccountAccessRepository access, GroupAccountOperationPermissionRepository permissions,
+            SyncCommandService commands, GroupMetadataHistory history, JsonMapper json, GroupSubscriptionPolicy subscription) {
+        this.subscription = subscription;
+        this.jdbc=jdbc; this.groups=groups; this.members=members; this.accounts=accounts; this.access=access;
+        this.permissions=permissions; this.commands=commands; this.history=history; this.json=json;
+    }
+    private static void fail(HttpStatus status, String message) { throw new ResponseStatusException(status,message); }
+    private BudgetGroup group(Long groupId, User actor, boolean membership, boolean lock) {
+        BudgetGroup group=(lock ? groups.findByIdForUpdate(groupId) : groups.findById(groupId))
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Group not found"));
+        if (membership && !members.existsByGroup_IdAndUser(groupId,actor)) fail(HttpStatus.FORBIDDEN,"Group access denied");
+        return group;
+    }
+    private static Instant instant(java.sql.ResultSet rs,String key) throws java.sql.SQLException {
+        var value=rs.getTimestamp(key); return value==null ? null : value.toInstant();
+    }
+    private static final String READ="""
+        SELECT s.*,p.opened_at,p.closed_at,p.revealed_all,
+          EXISTS(SELECT 1 FROM personal_share_period z WHERE z.share_id=s.id AND z.revealed_all) AS previously_revealed,
+          (s.active AND a.account_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id)) AS visible,
+          CASE WHEN s.active AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id) THEN a.amount ELSE NULL END AS visible_balance,
+          CASE WHEN s.active THEN a.name ELSE s.account_name END AS display_name,
+          CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon
+        FROM personal_share s LEFT JOIN account a ON a.account_id=s.source_account_id
+        JOIN LATERAL(SELECT * FROM personal_share_period p WHERE p.share_id=s.id ORDER BY p.id DESC LIMIT 1) p ON TRUE
+        """;
+    private List<Share> read(Long groupId, Long shareId) {
+        return jdbc.query(READ+" WHERE s.group_id=?"+(shareId==null ? "" : " AND s.id=?")+" ORDER BY s.id",
+            (rs,index) -> new Share(rs.getLong("id"),rs.getLong("version"),rs.getObject("source_account_id") == null ? rs.getLong("original_account_id") : rs.getLong("source_account_id"),
+                rs.getObject("account_sync_id",UUID.class),rs.getLong("owner_id"),rs.getString("owner_username"),
+                rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getBoolean("active"),
+                rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
+                rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed")), shareId==null ? new Object[]{groupId} : new Object[]{groupId,shareId});
+    }
+    private Share share(Long groupId,Long shareId) {
+        return read(groupId,shareId).stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Shared account not found"));
+    }
+    private record OpenCommand(Long groupId,Long accountId,Open request) {}
+    private record CloseCommand(Long groupId,Long shareId) {}
+    private ShareAudit auditState(Share share) { return new ShareAudit(share.id(),share.accountSyncId(),share.name(),share.active(),share.openedAt(),share.closedAt(),share.revealedAllInCurrentPeriod()); }
+    @Transactional
+    public CompletedCommand open(Long groupId,Long accountId,UUID commandId,Open request,User actor) {
+        BudgetGroup group=group(groupId,actor,true,true);
+        subscription.requireWritable(group);
+        Account account=accounts.findById(accountId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Account not found"));
+        if (account.getUser()==null || !account.getUser().getId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN,"Only the personal account owner can share it");
+        return commands.execute(actor.getId(),commandId,"GROUP_OPEN_PERSONAL_SHARE",new OpenCommand(groupId,accountId,request),200,() -> {
+            var ids=jdbc.queryForList("SELECT id FROM personal_share WHERE group_id=? AND account_sync_id=?",Long.class,groupId,account.getSyncId());
+            Share before=ids.isEmpty() ? null : share(groupId,ids.get(0));
+            if (before!=null && !Objects.equals(request.expectedVersion(),before.version())) throw new GroupVersionConflictException(before);
+            if (before==null && request.expectedVersion()!=null && request.expectedVersion()!=0) fail(HttpStatus.BAD_REQUEST,"Unexpected sharing version");
+            if (request.revealAllHistory() && !request.confirmDisclosure()) fail(HttpStatus.BAD_REQUEST,"Confirm that disclosed history cannot be hidden again");
+            if (before!=null && before.active() && before.revealedAllInCurrentPeriod() && !request.revealAllHistory()) fail(HttpStatus.CONFLICT,"Disclosed history cannot be hidden again");
+            if (access.findAccess(groupId,accountId).isEmpty()) access.saveAndFlush(new GroupAccountAccess(group,account,AccountPermission.READ));
+            Long id=jdbc.queryForObject("SELECT id FROM personal_share WHERE group_id=? AND account_sync_id=?",Long.class,groupId,account.getSyncId());
+            Share current=share(groupId,id);
+            if (request.revealAllHistory() && !current.revealedAllInCurrentPeriod()) jdbc.queryForObject("SELECT reveal_personal_share(?)",Object.class,id);
+            Share after=share(groupId,id);
+            history.record(groupId,actor,"PERSONAL_SHARE_OPEN",id,account.getSyncId(),accountId,before==null ? null : auditState(before),auditState(after));
+            return after;
+        });
+    }
+    @Transactional
+    public CompletedCommand close(Long groupId,Long shareId,UUID commandId,User actor) {
+        group(groupId,actor,false,true); Share before=share(groupId,shareId);
+        if (!before.ownerId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN,"Only the personal account owner can close access");
+        return commands.execute(actor.getId(),commandId,"GROUP_CLOSE_PERSONAL_SHARE",new CloseCommand(groupId,shareId),200,() -> {
+            permissions.deleteForSharedAccount(groupId,before.accountId());
+            access.findAccess(groupId,before.accountId()).ifPresent(access::delete); access.flush();
+            Share after=share(groupId,shareId);
+            history.record(groupId,actor,"PERSONAL_SHARE_CLOSE",shareId,before.accountSyncId(),before.accountId(),auditState(before),auditState(after));
+            return after;
+        });
+    }
+    @Transactional(readOnly=true)
+    public List<Share> list(Long groupId,User actor) { group(groupId,actor,true,false); return read(groupId,null); }
+    public boolean hasHistory(Long groupId) {
+        return jdbc.queryForObject("SELECT count(*) FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id WHERE s.group_id=?",Long.class,groupId)>0;
+    }
+    public boolean wasShared(Long groupId,UUID accountSyncId) {
+        return jdbc.queryForObject("SELECT count(*) FROM personal_share WHERE group_id=? AND account_sync_id=?",Long.class,groupId,accountSyncId)>0;
+    }
+    public boolean categoryUsed(Long groupId, String defaultKey) {
+        return defaultKey != null && jdbc.queryForObject("""
+            SELECT count(*) FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id
+            WHERE s.group_id=? AND d.entity_type='ENTRY' AND NOT d.deleted AND d.data->>'categoryDefaultKey'=?
+            """, Long.class, groupId, defaultKey) > 0;
+    }
+    private record Stored(String type,UUID syncId,JsonNode data,boolean deleted,long revision) {}
+    private ObjectNode sanitized(Long groupId,Share share,Stored row) {
+        JsonNode source=row.data(); ObjectNode result=json.createObjectNode();
+        for (String key : List.of("id","syncId","version","type","dateTime","description","createdByUserId","recordedAt","lastEditedByUserId")) {
+            JsonNode value=source.get(key); if(value!=null) result.set(key,value);
+        }
+        result.put("currencyCode",share.currencyCode());
+        if (row.type().equals("TRANSFER")) {
+            boolean outgoing=share.accountSyncId().toString().equals(source.path("fromAccountSyncId").asString());
+            result.set("amount",source.get(outgoing ? "amount" : "targetAmount"));
+            result.put("direction",outgoing ? "OUTGOING" : "INCOMING"); result.put("counterparty","PERSONAL_ACCOUNT");
+        } else {
+            for(String key:List.of("title","amount","categoryId","categorySyncId","categoryDefaultKey","categoryName","categoryOwnerUsername")) {
+                JsonNode value=source.get(key); if(value!=null) result.set(key,value);
+            }
+            JsonNode key=source.get("categoryDefaultKey");
+            if(key!=null && !key.isNull()) {
+                result.remove("categoryOwnerUsername");
+                var mapped=jdbc.queryForList("SELECT category_id,sync_id,name,group_name_overrides,group_color,group_icon_key FROM category WHERE group_id=? AND default_key=?",groupId,key.asString());
+                result.remove("categoryId"); result.remove("categorySyncId");
+                result.put("categoryName",key.asString());
+                if(!mapped.isEmpty()) {
+                    var c=mapped.get(0); result.put("categorySyncId",c.get("sync_id").toString()); result.put("categoryId",((Number)c.get("category_id")).longValue()); result.put("categoryName",(String)c.get("name"));
+                    result.set("categoryNameOverrides",json.readTree(c.get("group_name_overrides").toString()));
+                    result.put("categoryColor",(String)c.get("group_color")); result.put("categoryIconKey",(String)c.get("group_icon_key"));
+                }
+            }
+        }
+        return result;
+    }
+    @Transactional(readOnly=true)
+    public Operation entryProjection(Long groupId, Long shareId, UUID syncId, User actor) {
+        group(groupId,actor,true,false); Share share=share(groupId,shareId);
+        var rows=jdbc.query("SELECT * FROM group_disclosed_operation WHERE share_id=? AND entity_type='ENTRY' AND sync_id=?",
+            (rs,index)->new Stored("ENTRY",syncId,json.readTree(rs.getString("data")),rs.getBoolean("deleted"),rs.getLong("last_event_id")),shareId,syncId);
+        if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Entry is not disclosed to this group");
+        Stored row=rows.get(0);
+        return new Operation("ENTRY",syncId,row.data().path("version").longValue(),row.revision(),row.deleted(),sanitized(groupId,share,row));
+    }
+
+    private static Pageable page(int page,int size) {
+        if(page<0 || size<1 || size>100) fail(HttpStatus.BAD_REQUEST,"Invalid page or size"); return PageRequest.of(page,size);
+    }
+    private Page<Stored> stored(Long shareId,String type,EntryType entryType,boolean deleted,int page,int size) {
+        Pageable paging=page(page,size);
+        String where=" WHERE share_id=?"+(type==null ? "" : " AND entity_type=?")+(entryType==null ? "" : " AND data->>'type'=?")+(deleted ? "" : " AND NOT deleted");
+        var args=new ArrayList<Object>(); args.add(shareId); if(type!=null) args.add(type); if(entryType!=null) args.add(entryType.name());
+        Long total=jdbc.queryForObject("SELECT count(*) FROM group_disclosed_operation"+where,Long.class,args.toArray());
+        args.add(size); args.add(paging.getOffset());
+        var rows=jdbc.query("SELECT * FROM group_disclosed_operation"+where+" ORDER BY data->>'dateTime' DESC NULLS LAST,sync_id LIMIT ? OFFSET ?",
+            (rs,i)->new Stored(rs.getString("entity_type"),rs.getObject("sync_id",UUID.class),json.readTree(rs.getString("data")),rs.getBoolean("deleted"),rs.getLong("last_event_id")),args.toArray());
+        return new PageImpl<>(rows,paging,total);
+    }
+    @Transactional(readOnly=true)
+    public PageResponse<Operation> operations(Long groupId,Long shareId,User actor,boolean includeDeleted,int page,int size) {
+        group(groupId,actor,true,false); Share share=share(groupId,shareId);
+        var rows=stored(shareId,null,null,includeDeleted,page,size).map(r->new Operation(r.type(),r.syncId(),r.data().path("version").longValue(),r.revision(),r.deleted(),sanitized(groupId,share,r)));
+        return new PageResponse<>(rows.getContent(),rows.getNumber(),rows.getSize(),rows.getTotalElements(),rows.getTotalPages());
+    }
+    @Transactional(readOnly=true)
+    public Page<EntryResponse> legacyEntries(Long groupId,Long accountId,User actor,EntryType type,int page,int size) {
+        group(groupId,actor,true,false);
+        var ids=jdbc.queryForList("SELECT id FROM personal_share WHERE group_id=? AND (original_account_id=? OR source_account_id=?)",Long.class,groupId,accountId,accountId);
+        if(ids.isEmpty()) fail(HttpStatus.FORBIDDEN,"Account was not shared with this group"); Share share=share(groupId,ids.get(0));
+        return stored(share.id(),"ENTRY",type,false,page,size).map(r->{
+            ObjectNode data=sanitized(groupId,share,r); JsonNode date=data.get("dateTime");
+            return new EntryResponse(data.path("id").longValue(),data.path("title").asString(),EntryType.valueOf(data.path("type").asString()),
+                data.path("amount").decimalValue(),date==null || date.isNull() ? null : LocalDateTime.parse(date.asString()),data.path("description").asString(),
+                share.accountId(),share.name(),data.path("categoryId").longValue(),data.path("categoryName").asString(),r.syncId(),data.path("version").longValue());
+        });
+    }
+}

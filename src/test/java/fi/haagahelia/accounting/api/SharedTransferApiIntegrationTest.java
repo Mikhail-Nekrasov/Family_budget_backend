@@ -22,7 +22,7 @@ class SharedTransferApiIntegrationTest
     extends AbstractGroupApiIntegrationTest {
 
     @Test
-    void readPermissionAllowsReceivingButNotWithdrawing() throws Exception {
+    void readPermissionDoesNotAllowWritingToEitherSideOfTransfer() throws Exception {
         User other = createUser("transfer_shared_account_owner");
 
         BudgetGroup group = groupRepository.save(
@@ -48,7 +48,7 @@ class SharedTransferApiIntegrationTest
 
         long transfersBefore = transferRepository.count();
 
-        // READ permits receiving money into the shared account.
+        // A read-only destination cannot authorize a financial write.
         mockMvc.perform(post("/api/transfers")
                 .with(user(owner.getUsername()))
                 .with(csrf())
@@ -64,20 +64,20 @@ class SharedTransferApiIntegrationTest
                         ownAccount.getAccount_id(),
                         sharedAccount.getAccount_id()
                     )))
-            .andExpect(status().isCreated());
+            .andExpect(status().isForbidden());
 
         accountRepository.flush();
 
         assertEquals(
             0,
-            new BigDecimal("75").compareTo(
+            new BigDecimal("100").compareTo(
                 accountRepository.findById(ownAccount.getAccount_id())
                     .orElseThrow().getAmount()
             )
         );
         assertEquals(
             0,
-            new BigDecimal("75").compareTo(
+            new BigDecimal("50").compareTo(
                 accountRepository.findById(sharedAccount.getAccount_id())
                     .orElseThrow().getAmount()
             )
@@ -101,18 +101,18 @@ class SharedTransferApiIntegrationTest
                     )))
             .andExpect(status().isForbidden());
 
-        assertEquals(transfersBefore + 1, transferRepository.count());
+        assertEquals(transfersBefore, transferRepository.count());
 
         assertEquals(
             0,
-            new BigDecimal("75").compareTo(
+            new BigDecimal("100").compareTo(
                 accountRepository.findById(ownAccount.getAccount_id())
                     .orElseThrow().getAmount()
             )
         );
         assertEquals(
             0,
-            new BigDecimal("75").compareTo(
+            new BigDecimal("50").compareTo(
                 accountRepository.findById(sharedAccount.getAccount_id())
                     .orElseThrow().getAmount()
             )

@@ -2,6 +2,7 @@ package fi.haagahelia.accounting.api;
 
 import java.util.List;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -9,30 +10,39 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.context.request.WebRequest;
 
 import fi.haagahelia.accounting.api.dto.CreateGroupInvitationRequest;
 import fi.haagahelia.accounting.api.dto.CreateGroupRequest;
 import fi.haagahelia.accounting.api.dto.GroupInvitationResponse;
 import fi.haagahelia.accounting.api.dto.GroupMemberResponse;
+import fi.haagahelia.accounting.api.dto.GroupDisplayPreference;
+import fi.haagahelia.accounting.api.dto.GroupBudgetSnapshot;
 import fi.haagahelia.accounting.api.dto.GroupResponse;
+import fi.haagahelia.accounting.api.dto.GroupSyncMembership;
+import fi.haagahelia.accounting.api.dto.SetGroupMemberRoleRequest;
 import fi.haagahelia.accounting.model.User;
 import fi.haagahelia.accounting.repository.UserRepository;
 import fi.haagahelia.accounting.service.GroupService;
+import fi.haagahelia.accounting.service.GroupBudgetSnapshotService;
 
 @RestController
 @RequestMapping("/api/groups")
 public class GroupRestController {
 
     private final GroupService groupService;
+    private final GroupBudgetSnapshotService snapshots;
     private final UserRepository userRepository;
 
     public GroupRestController(GroupService groupService,
-                               UserRepository userRepository) {
+                               UserRepository userRepository, GroupBudgetSnapshotService snapshots) {
         this.groupService = groupService;
+        this.snapshots = snapshots;
         this.userRepository = userRepository;
     }
 
@@ -92,6 +102,35 @@ public class GroupRestController {
         return groupService.getGroup(id, getCurrentUser(auth));
     }
 
+    @GetMapping("/sync-memberships")
+    public ResponseEntity<List<GroupSyncMembership>> syncMemberships(Authentication auth) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(groupService.getSyncMemberships(getCurrentUser(auth)));
+    }
+
+    @GetMapping("/{id}/budget-snapshot")
+    public ResponseEntity<GroupBudgetSnapshot> budgetSnapshot(
+            @PathVariable Long id, Authentication auth, WebRequest request) {
+        User actor = getCurrentUser(auth);
+        GroupBudgetSnapshot snapshot = snapshots.get(id, actor);
+        String etag = snapshots.validator(snapshot, actor);
+        if (request.checkNotModified(etag)) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).cacheControl(CacheControl.noStore()).eTag(etag).build();
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).eTag(etag).body(snapshot);
+    }
+
+    @GetMapping("/{id}/display-preference")
+    public GroupDisplayPreference getDisplayPreference(@PathVariable Long id, Authentication auth) {
+        return groupService.getDisplayPreference(id, getCurrentUser(auth));
+    }
+
+    @PutMapping("/{id}/display-preference")
+    public GroupDisplayPreference setDisplayPreference(@PathVariable Long id,
+            @RequestBody GroupDisplayPreference preference, Authentication auth) {
+        return groupService.setDisplayPreference(id, preference, getCurrentUser(auth));
+    }
+
     @GetMapping("/{id}/members")
     public List<GroupMemberResponse> getMembers(
             @PathVariable("id") Long id,
@@ -120,6 +159,17 @@ public class GroupRestController {
 
         groupService.leaveGroup(id, getCurrentUser(auth));
 
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{groupId}/members/{userId}/role")
+    public ResponseEntity<Void> setMemberRole(
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("userId") Long userId,
+            @RequestBody SetGroupMemberRoleRequest request,
+            Authentication auth) {
+
+        groupService.setMemberRole(groupId, userId, request.role(), getCurrentUser(auth));
         return ResponseEntity.noContent().build();
     }
 

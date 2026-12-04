@@ -129,8 +129,8 @@ public class TransferController {
             throw new IllegalArgumentException("User not found");
         }
         
-        List<Transfer> transfers =
-            transferRepository.findVisibleToUser(currentUser);
+        var transfers = transferRepository.findVisibleToUser(currentUser).stream()
+            .map(transfer -> fi.haagahelia.accounting.api.dto.TransferResponse.forUser(transfer, currentUser)).toList();
 
         model.addAttribute("transfers", transfers);
         return "transfers";

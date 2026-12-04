@@ -7,23 +7,39 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import fi.haagahelia.accounting.api.dto.GroupDisplayPreference;
 import fi.haagahelia.accounting.api.dto.GroupResponse;
+import fi.haagahelia.accounting.api.dto.GroupSyncMembership;
 import fi.haagahelia.accounting.api.dto.GroupInvitationResponse;
 import fi.haagahelia.accounting.api.dto.GroupMemberResponse;
 import fi.haagahelia.accounting.model.BudgetGroup;
 import fi.haagahelia.accounting.model.GroupInvitation;
 import fi.haagahelia.accounting.model.GroupMembership;
+import fi.haagahelia.accounting.model.GroupMemberRole;
 import fi.haagahelia.accounting.model.User;
 import fi.haagahelia.accounting.repository.BudgetGroupRepository;
 import fi.haagahelia.accounting.repository.GroupAccountAccessRepository;
 import fi.haagahelia.accounting.repository.GroupInvitationRepository;
 import fi.haagahelia.accounting.repository.GroupMembershipRepository;
+import fi.haagahelia.accounting.repository.GroupAccountOperationPermissionRepository;
 import fi.haagahelia.accounting.repository.UserRepository;
+import fi.haagahelia.accounting.repository.GroupAuditEventRepository;
+import fi.haagahelia.accounting.repository.AccountRepository;
+import fi.haagahelia.accounting.repository.EntryRepository;
+import fi.haagahelia.accounting.repository.TransferRepository;
 
 @Service
 public class GroupService {
+    private final GroupSubscriptionPolicy subscription;
 
+    private final GroupAuditEventRepository financialJournal;
+    private final PersonalShareService personalShares;
+    private final AccountRepository ownedAccounts;
+    private final EntryRepository groupEntries;
+    private final TransferRepository groupTransfers;
     private final BudgetGroupRepository groupRepository;
+    private final GroupCategoryTemplateService categoryTemplates;
+    private final GroupAccountOperationPermissionRepository operationPermissions;
     private final GroupMembershipRepository membershipRepository;
     private final GroupInvitationRepository invitationRepository;
     private final UserRepository userRepository;
@@ -33,12 +49,24 @@ public class GroupService {
                         GroupMembershipRepository membershipRepository,
                         GroupInvitationRepository invitationRepository,
                         UserRepository userRepository,
-                        GroupAccountAccessRepository accountAccessRepository) {
+                        GroupAccountAccessRepository accountAccessRepository,
+                        GroupCategoryTemplateService categoryTemplates,
+                        GroupAccountOperationPermissionRepository operationPermissions,
+                        GroupAuditEventRepository financialJournal, AccountRepository ownedAccounts,
+                        EntryRepository groupEntries, TransferRepository groupTransfers, PersonalShareService personalShares, GroupSubscriptionPolicy subscription) {
+        this.subscription = subscription;
         this.groupRepository = groupRepository;
         this.membershipRepository = membershipRepository;
         this.invitationRepository = invitationRepository;
         this.userRepository = userRepository;
         this.accountAccessRepository = accountAccessRepository;
+        this.categoryTemplates = categoryTemplates;
+        this.operationPermissions = operationPermissions;
+        this.financialJournal = financialJournal;
+        this.personalShares = personalShares;
+        this.ownedAccounts = ownedAccounts;
+        this.groupEntries = groupEntries;
+        this.groupTransfers = groupTransfers;
     }
 
     @Transactional
@@ -59,6 +87,7 @@ public class GroupService {
             );
         }
 
+        subscription.requireSubscription(currentUser.getId());
         BudgetGroup group = groupRepository.save(
             new BudgetGroup(normalizedName, currentUser)
         );
@@ -66,25 +95,24 @@ public class GroupService {
         membershipRepository.save(
             new GroupMembership(group, currentUser)
         );
+        categoryTemplates.createForNewGroup(group);
 
-        return new GroupResponse(
-            group.getId(),
-            group.getName(),
-            currentUser.getId(),
-            group.getCreatedAt()
-        );
+        return subscription.response(group);
     }
 
     @Transactional(readOnly = true)
     public List<GroupResponse> getGroups(User currentUser) {
         return groupRepository.findGroupsByMember(currentUser)
             .stream()
-            .map(group -> new GroupResponse(
-                group.getId(),
-                group.getName(),
-                group.getOwner().getId(),
-                group.getCreatedAt()
-            ))
+            .map(subscription::response)
+            .toList();
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<GroupSyncMembership> getSyncMemberships(User user) {
+        return membershipRepository.findSyncMemberships(user).stream()
+            .map(membership -> new GroupSyncMembership(subscription.response(membership.getGroup()),
+                membership.isShowInPersonalBudget()))
             .toList();
     }
 
@@ -106,15 +134,72 @@ public class GroupService {
     }
 
     @Transactional(readOnly = true)
+    public GroupDisplayPreference getDisplayPreference(Long groupId, User actor) {
+        BudgetGroup group = requireMembership(groupId, actor);
+        return new GroupDisplayPreference(requireMember(group, actor).isShowInPersonalBudget());
+    }
+
+    @Transactional
+    public GroupDisplayPreference setDisplayPreference(Long groupId, GroupDisplayPreference preference, User actor) {
+        BudgetGroup group = lockGroup(groupId);
+        GroupMembership membership = requireMember(group, actor);
+        if (preference.showInPersonalBudget() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "showInPersonalBudget is required");
+        }
+        membership.setShowInPersonalBudget(preference.showInPersonalBudget());
+        return new GroupDisplayPreference(membership.isShowInPersonalBudget());
+    }
+
+    private BudgetGroup lockGroup(Long groupId) {
+        return groupRepository.findByIdForUpdate(groupId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+    }
+
+    private GroupMembership requireMember(BudgetGroup group, User user) {
+        return membershipRepository.findByGroup_IdAndUser(group.getId(), user)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Group access denied"));
+    }
+
+    private boolean isOwner(BudgetGroup group, User user) {
+        return group.getOwner().getId().equals(user.getId());
+    }
+
+    private void requireManager(BudgetGroup group, User user) {
+        GroupMembership membership = requireMember(group, user);
+        if (!isOwner(group, user) && membership.getRole() != GroupMemberRole.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Group management access denied");
+        }
+    }
+
+    @Transactional
+    public void setMemberRole(Long groupId, Long userId, GroupMemberRole role, User currentUser) {
+        BudgetGroup group = lockGroup(groupId);
+        GroupLifecycleService.requireActive(group);
+        requireMember(group, currentUser);
+        if (!isOwner(group, currentUser)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group owner can change member roles");
+        }
+        if (role == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member role is required");
+        }
+        if (group.getOwner().getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The group owner's role cannot be changed");
+        }
+        User target = userRepository.findById(userId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        GroupMembership membership = membershipRepository.findByGroup_IdAndUser(groupId, target)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group member not found"));
+        if (role == GroupMemberRole.ADMIN && membership.getRole() != GroupMemberRole.ADMIN) {
+            subscription.requireSubscription(group.getOwner().getId());
+        }
+        membership.setRole(role);
+    }
+
+    @Transactional(readOnly = true)
     public GroupResponse getGroup(Long groupId, User currentUser) {
         BudgetGroup group = requireMembership(groupId, currentUser);
 
-        return new GroupResponse(
-            group.getId(),
-            group.getName(),
-            group.getOwner().getId(),
-            group.getCreatedAt()
-        );
+        return subscription.response(group);
     }
 
     @Transactional(readOnly = true)
@@ -131,6 +216,7 @@ public class GroupService {
                 membership.getUser().getId(),
                 membership.getUser().getUsername(),
                 ownerId.equals(membership.getUser().getId()),
+                membership.getRole(),
                 membership.getJoinedAt()
             ))
             .toList();
@@ -140,14 +226,10 @@ public class GroupService {
     public GroupInvitationResponse inviteUser(
             Long groupId, String username, User currentUser) {
 
-        BudgetGroup group = requireMembership(groupId, currentUser);
-
-        if (!group.getOwner().getId().equals(currentUser.getId())) {
-            throw new ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "Only the group owner can invite users"
-            );
-        }
+        BudgetGroup group = lockGroup(groupId);
+        GroupLifecycleService.requireActive(group);
+        requireManager(group, currentUser);
+        subscription.requireSubscription(group.getOwner().getId());
 
         if (username == null || username.isBlank()) {
             throw new ResponseStatusException(
@@ -213,6 +295,13 @@ public class GroupService {
     private GroupInvitation requireInvitationRecipient(
             Long invitationId, User currentUser) {
 
+        GroupInvitation reference = invitationRepository.findById(invitationId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation not found"));
+        if (!reference.getInvitedUser().getId().equals(currentUser.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invitation access denied");
+        }
+        lockGroup(reference.getGroup().getId());
+
         GroupInvitation invitation = invitationRepository
             .findByIdForUpdate(invitationId)
             .orElseThrow(() -> new ResponseStatusException(
@@ -239,6 +328,7 @@ public class GroupService {
         );
 
         BudgetGroup group = invitation.getGroup();
+        subscription.requireWritable(group);
 
         if (!membershipRepository.existsByGroup_IdAndUser(
                 group.getId(), currentUser)) {
@@ -249,12 +339,7 @@ public class GroupService {
 
         invitationRepository.delete(invitation);
 
-        return new GroupResponse(
-            group.getId(),
-            group.getName(),
-            group.getOwner().getId(),
-            group.getCreatedAt()
-        );
+        return subscription.response(group);
     }
 
     @Transactional
@@ -268,14 +353,21 @@ public class GroupService {
         invitationRepository.delete(invitation);
     }
 
-    private void removeMembership(Long groupId, User user) {
+    private void removeMembership(BudgetGroup group, User user) {
+        Long groupId = group.getId();
+        if (group.getOwnershipRecipient() != null && user.getId().equals(group.getOwnershipRecipient().getId())) {
+            group.clearOwnershipOffer();
+            groupRepository.flush();
+        }
+        operationPermissions.deleteForDeparture(groupId, user);
         accountAccessRepository.deleteSharedAccountsOfUser(groupId, user);
         membershipRepository.deleteByGroup_IdAndUser(groupId, user);
     }
 
     @Transactional
     public void leaveGroup(Long groupId, User currentUser) {
-        BudgetGroup group = requireMembership(groupId, currentUser);
+        BudgetGroup group = lockGroup(groupId);
+        requireMember(group, currentUser);
 
         if (group.getOwner().getId().equals(currentUser.getId())) {
             throw new ResponseStatusException(
@@ -284,21 +376,16 @@ public class GroupService {
             );
         }
 
-        removeMembership(groupId, currentUser);
+        removeMembership(group, currentUser);
     }
 
     @Transactional
     public void removeMember(
             Long groupId, Long userId, User currentUser) {
 
-        BudgetGroup group = requireMembership(groupId, currentUser);
-
-        if (!group.getOwner().getId().equals(currentUser.getId())) {
-            throw new ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "Only the group owner can remove members"
-            );
-        }
+        BudgetGroup group = lockGroup(groupId);
+        GroupLifecycleService.requireActive(group);
+        requireManager(group, currentUser);
 
         if (group.getOwner().getId().equals(userId)) {
             throw new ResponseStatusException(
@@ -313,12 +400,19 @@ public class GroupService {
                 "User not found"
             ));
 
-        removeMembership(groupId, member);
+        GroupMembership membership = membershipRepository.findByGroup_IdAndUser(groupId, member)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group member not found"));
+        if (!isOwner(group, currentUser) && membership.getRole() == GroupMemberRole.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group owner can remove administrators");
+        }
+
+        removeMembership(group, member);
     }
 
     @Transactional
     public void deleteGroup(Long groupId, User currentUser) {
-        BudgetGroup group = requireMembership(groupId, currentUser);
+        BudgetGroup group = lockGroup(groupId);
+        requireMember(group, currentUser);
 
         if (!group.getOwner().getId().equals(currentUser.getId())) {
             throw new ResponseStatusException(
@@ -327,6 +421,16 @@ public class GroupService {
             );
         }
 
+        if (financialJournal.existsByGroup_IdAndFinancialTrue(groupId) || personalShares.hasHistory(groupId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with financial history cannot be deleted");
+        }
+        var accounts = ownedAccounts.findGroupAccounts(groupId);
+        for (var account : accounts) {
+            if (groupEntries.existsByAccount(account) || groupTransfers.accountHasTransfers(account.getAccount_id())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with operations cannot be deleted");
+            }
+        }
+        ownedAccounts.deleteOwnedGroupAccounts(groupId);
         groupRepository.deleteGroupById(groupId);
     }
 }

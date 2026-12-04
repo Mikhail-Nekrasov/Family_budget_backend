@@ -47,7 +47,7 @@ public class Entry {
     private Account account;
 
     @ManyToOne
-    @JoinColumn(name = "user_id", nullable = false)
+    @JoinColumn(name = "user_id")
     private User user;
     
 
@@ -55,12 +55,50 @@ public class Entry {
     @JoinColumn(name = "last_edited_by")
     private User lastEditedBy;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "group_id")
+    private BudgetGroup group;
+
+    public void moveToBudget(Account account, Category category) {
+        this.account=account; this.category=category;
+        this.user=account.getUser(); this.group=account.getGroup();
+    }
+
+    public BudgetGroup getGroup() { return group; }
+
+    public static Entry forGroup(String title, EntryType type, BigDecimal amount,
+            LocalDateTime dateTime, String description, Category category, Account account, BudgetGroup group) {
+        if (group == null) throw new IllegalArgumentException("Group is required");
+        Entry entry = new Entry(title, type, amount, dateTime, description, category, account, null);
+        entry.group = group;
+        return entry;
+    }
+
     public User getLastEditedBy() {
         return lastEditedBy;
     }
 
     public void setLastEditedBy(User lastEditedBy) {
         this.lastEditedBy = lastEditedBy;
+    }
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "created_by", updatable = false)
+    private User createdBy;
+
+    @Column(name = "recorded_at", updatable = false)
+    private java.time.Instant recordedAt;
+
+    public User getCreatedBy() { return createdBy; }
+    public java.time.Instant getRecordedAt() { return recordedAt; }
+
+    public void recordCreation(User actor) {
+        if (id != null || createdBy != null || recordedAt != null) {
+            throw new IllegalStateException("Operation creation metadata is already fixed");
+        }
+        if (actor == null) throw new IllegalArgumentException("Operation author is required");
+        createdBy = actor;
+        recordedAt = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public Entry() {}
@@ -157,6 +195,7 @@ public class Entry {
     }
 
     public void setUser(User user) {
+        if (group != null && user != null) throw new IllegalStateException("A group entry cannot have a personal owner");
         this.user = user;
     }
 

@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,6 +14,18 @@ import fi.haagahelia.accounting.model.Account;
 import fi.haagahelia.accounting.model.User;
 
 public interface AccountRepository extends JpaRepository<Account, Long> {
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM Account a WHERE a.group.id = :groupId AND a.account_id = :accountId")
+    int deleteOwnedGroupAccount(@Param("groupId") Long groupId, @Param("accountId") Long accountId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM Account a WHERE a.group.id = :groupId")
+    int deleteOwnedGroupAccounts(@Param("groupId") Long groupId);
+
+    @Query("SELECT a FROM Account a WHERE a.group.id = :groupId ORDER BY a.account_id")
+    List<Account> findGroupAccounts(@Param("groupId") Long groupId);
+
     
     List<Account> findByName(String name);
     List<Account> findByUser(User user);

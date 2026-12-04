@@ -15,6 +15,15 @@ public class PersonalSyncPolicy {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /** Timed financial commands still require the account owner's private context.
+     * Group membership alone never authorizes queued personal mutations. */
+    public void requirePersonalOperationAccount(Account account, boolean timed) {
+        if (account.getUser() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Group-owned accounts require the group API");
+        }
+        if (!timed) requirePrivateAccount(account);
+    }
+
     public void requirePrivateAccount(Account account) {
         Long count = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM group_account_access WHERE account_id = ?",

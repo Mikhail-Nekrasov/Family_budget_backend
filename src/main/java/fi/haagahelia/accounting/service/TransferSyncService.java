@@ -2,6 +2,7 @@ package fi.haagahelia.accounting.service;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import fi.haagahelia.accounting.api.dto.TimedPersonalSyncRequest.EventTime;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -54,10 +55,12 @@ public class TransferSyncService {
     }
 
     @Transactional
-    public CompletedCommand createTransfer(
-            UUID commandId,
-            SyncCreateTransferRequest request,
-            User currentUser) {
+    public CompletedCommand createTransfer(UUID commandId, SyncCreateTransferRequest request, User currentUser) {
+        return createTransfer(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand createTransfer(UUID commandId, SyncCreateTransferRequest request, User currentUser, EventTime eventTime) {
 
         UUID syncId = request.syncId();
         UUID fromSyncId = request.fromAccountSyncId();
@@ -82,12 +85,13 @@ public class TransferSyncService {
             request.dateTime(), request.description(), normalizeAmount(request.targetAmount())
         );
 
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(),
             commandId,
             "CREATE_TRANSFER",
             normalized,
             HttpStatus.CREATED.value(),
+            eventTime, "TRANSFER", request.syncId(),
             () -> {
                 if (tombstones.transferWasDeleted(currentUser.getId(), syncId)) {
                     throw new ResponseStatusException(
@@ -96,8 +100,8 @@ public class TransferSyncService {
                     );
                 }
 
-                Account from = requireAccount(fromSyncId, currentUser, "Source");
-                Account to = requireAccount(toSyncId, currentUser, "Destination");
+                Account from = requireAccount(fromSyncId, currentUser, "Source", eventTime);
+                Account to = requireAccount(toSyncId, currentUser, "Destination", eventTime);
 
                 var accounts = new AccountVersionChanges(from, to);
                 TransferResult result =
@@ -127,8 +131,12 @@ public class TransferSyncService {
     }
 
     @Transactional
-    public CompletedCommand updateTransfer(
-            UUID commandId, SyncUpdateTransferRequest request, User currentUser) {
+    public CompletedCommand updateTransfer(UUID commandId, SyncUpdateTransferRequest request, User currentUser) {
+        return updateTransfer(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand updateTransfer(UUID commandId, SyncUpdateTransferRequest request, User currentUser, EventTime eventTime) {
         requireVersionedTarget(request.syncId(), request.expectedVersion());
         if (request.fromAccountSyncId() == null || request.toAccountSyncId() == null
                 || request.dateTime() == null) {
@@ -142,8 +150,9 @@ public class TransferSyncService {
             request.toAccountSyncId(), normalizeAmount(request.amount()), request.dateTime(),
             request.description(), normalizeAmount(request.targetAmount())
         );
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(), commandId, "UPDATE_TRANSFER", normalized, HttpStatus.OK.value(),
+            eventTime, "TRANSFER", request.syncId(),
             () -> {
                 Transfer transfer = transferRepository.findOwnedBySyncId(normalized.syncId(), currentUser).orElse(null);
                 Long restoreVersion = null;
@@ -155,10 +164,10 @@ public class TransferSyncService {
                         currentUser.getId(), "TRANSFER", normalized.syncId(), normalized.expectedVersion(), null
                     );
                 } else {
-                    validateTarget(transfer, normalized.expectedVersion());
+                    validateTarget(transfer, normalized.expectedVersion(), eventTime);
                 }
-                Account from = requireAccount(normalized.fromAccountSyncId(), currentUser, "Source");
-                Account to = requireAccount(normalized.toAccountSyncId(), currentUser, "Destination");
+                Account from = requireAccount(normalized.fromAccountSyncId(), currentUser, "Source", eventTime);
+                Account to = requireAccount(normalized.toAccountSyncId(), currentUser, "Destination", eventTime);
                 if (restoreVersion != null) {
                     if (from.getArchivedAt() != null || to.getArchivedAt() != null) {
                         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Restored transfer accounts must be active");
@@ -197,11 +206,16 @@ public class TransferSyncService {
     }
 
     @Transactional
-    public CompletedCommand deleteTransfer(
-            UUID commandId, SyncDeleteTransferRequest request, User currentUser) {
+    public CompletedCommand deleteTransfer(UUID commandId, SyncDeleteTransferRequest request, User currentUser) {
+        return deleteTransfer(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand deleteTransfer(UUID commandId, SyncDeleteTransferRequest request, User currentUser, EventTime eventTime) {
         requireVersionedTarget(request.syncId(), request.expectedVersion());
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(), commandId, "DELETE_TRANSFER", request, HttpStatus.OK.value(),
+            eventTime, "TRANSFER", request.syncId(),
             () -> {
                 Transfer transfer = transferRepository.findOwnedBySyncId(request.syncId(), currentUser)
                     .orElse(null);
@@ -213,7 +227,7 @@ public class TransferSyncService {
                         HttpStatus.NOT_FOUND, "Transfer is unavailable for synchronization"
                     );
                 }
-                validateTarget(transfer, request.expectedVersion());
+                validateTarget(transfer, request.expectedVersion(), eventTime);
                 var accounts = new AccountVersionChanges(transfer.getFromAccount(), transfer.getToAccount());
                 tombstones.recordTransferDeletion(currentUser.getId(), request.syncId());
                 transferService.deleteTransfer(transfer);
@@ -225,9 +239,9 @@ public class TransferSyncService {
         );
     }
 
-    private void validateTarget(Transfer transfer, Long expectedVersion) {
-        personalSyncPolicy.requirePrivateAccount(transfer.getFromAccount());
-        personalSyncPolicy.requirePrivateAccount(transfer.getToAccount());
+    private void validateTarget(Transfer transfer, Long expectedVersion, EventTime eventTime) {
+        personalSyncPolicy.requirePersonalOperationAccount(transfer.getFromAccount(), eventTime != null);
+        personalSyncPolicy.requirePersonalOperationAccount(transfer.getToAccount(), eventTime != null);
         if (!expectedVersion.equals(transfer.getVersion())) {
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT, "Transfer version conflict. Synchronize before retrying."
@@ -235,12 +249,12 @@ public class TransferSyncService {
         }
     }
 
-    private Account requireAccount(UUID syncId, User currentUser, String side) {
+    private Account requireAccount(UUID syncId, User currentUser, String side, EventTime eventTime) {
         Account account = accountRepository.findOwnedBySyncId(syncId, currentUser)
             .orElseThrow(() -> dependencies.unavailable(
                 currentUser.getId(), "ACCOUNT", syncId, side + " account is unavailable for synchronization"
             ));
-        personalSyncPolicy.requirePrivateAccount(account);
+        personalSyncPolicy.requirePersonalOperationAccount(account, eventTime != null);
         return account;
     }
 

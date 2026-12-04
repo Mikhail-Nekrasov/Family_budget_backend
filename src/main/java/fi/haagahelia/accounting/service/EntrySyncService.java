@@ -2,6 +2,7 @@ package fi.haagahelia.accounting.service;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import fi.haagahelia.accounting.api.dto.TimedPersonalSyncRequest.EventTime;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -55,10 +56,12 @@ public class EntrySyncService {
     }
 
     @Transactional
-    public CompletedCommand createEntry(
-            UUID commandId,
-            SyncCreateEntryRequest request,
-            User currentUser) {
+    public CompletedCommand createEntry(UUID commandId, SyncCreateEntryRequest request, User currentUser) {
+        return createEntry(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand createEntry(UUID commandId, SyncCreateEntryRequest request, User currentUser, EventTime eventTime) {
 
         UUID syncId = request.syncId();
         UUID accountSyncId = request.accountSyncId();
@@ -86,12 +89,13 @@ public class EntrySyncService {
             categorySyncId
         );
 
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(),
             commandId,
             "CREATE_ENTRY",
             normalized,
             HttpStatus.CREATED.value(),
+            eventTime, "ENTRY", request.syncId(),
             () -> {
                 var account = accountRepository.findOwnedBySyncId(
                     accountSyncId, currentUser
@@ -99,7 +103,7 @@ public class EntrySyncService {
                     currentUser.getId(), "ACCOUNT", accountSyncId, "Account is unavailable for synchronization"
                 ));
 
-                personalSyncPolicy.requirePrivateAccount(account);
+                personalSyncPolicy.requirePersonalOperationAccount(account, eventTime != null);
 
                 var category = categoryRepository.findOwnedBySyncId(
                     categorySyncId, currentUser
@@ -127,10 +131,12 @@ public class EntrySyncService {
     }
 
     @Transactional
-    public CompletedCommand updateEntry(
-            UUID commandId,
-            SyncUpdateEntryRequest request,
-            User currentUser) {
+    public CompletedCommand updateEntry(UUID commandId, SyncUpdateEntryRequest request, User currentUser) {
+        return updateEntry(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand updateEntry(UUID commandId, SyncUpdateEntryRequest request, User currentUser, EventTime eventTime) {
 
         UUID syncId = request.syncId();
         UUID accountSyncId = request.accountSyncId();
@@ -167,12 +173,13 @@ public class EntrySyncService {
             categorySyncId
         );
 
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(),
             commandId,
             "UPDATE_ENTRY",
             normalized,
             HttpStatus.OK.value(),
+            eventTime, "ENTRY", request.syncId(),
             () -> {
                 var existing = entryRepository.findOwnedBySyncId(syncId, currentUser).orElse(null);
                 Long restoreVersion = null;
@@ -184,7 +191,7 @@ public class EntrySyncService {
                         currentUser.getId(), "ENTRY", syncId, expectedVersion, normalized.type()
                     );
                 } else {
-                    personalSyncPolicy.requirePrivateAccount(existing.getAccount());
+                    personalSyncPolicy.requirePersonalOperationAccount(existing.getAccount(), eventTime != null);
                     if (!expectedVersion.equals(existing.getVersion())) {
                         throw new EntryVersionConflictException(existing);
                     }
@@ -196,7 +203,7 @@ public class EntrySyncService {
                     currentUser.getId(), "ACCOUNT", accountSyncId, "Account is unavailable for synchronization"
                 ));
 
-                personalSyncPolicy.requirePrivateAccount(account);
+                personalSyncPolicy.requirePersonalOperationAccount(account, eventTime != null);
 
                 var category = categoryRepository.findOwnedBySyncId(
                     categorySyncId, currentUser
@@ -236,10 +243,12 @@ public class EntrySyncService {
     }
 
     @Transactional
-    public CompletedCommand deleteEntry(
-            UUID commandId,
-            SyncDeleteEntryRequest request,
-            User currentUser) {
+    public CompletedCommand deleteEntry(UUID commandId, SyncDeleteEntryRequest request, User currentUser) {
+        return deleteEntry(commandId, request, currentUser, null);
+    }
+
+    @Transactional
+    public CompletedCommand deleteEntry(UUID commandId, SyncDeleteEntryRequest request, User currentUser, EventTime eventTime) {
 
         UUID syncId = request.syncId();
         Long expectedVersion = request.expectedVersion();
@@ -258,12 +267,13 @@ public class EntrySyncService {
             );
         }
 
-        return syncCommandService.execute(
+        return syncCommandService.executePersonal(
             currentUser.getId(),
             commandId,
             "DELETE_ENTRY",
             request,
             HttpStatus.OK.value(),
+            eventTime, "ENTRY", request.syncId(),
             () -> {
                 var existing = entryRepository.findOwnedBySyncId(
                     syncId, currentUser
@@ -277,7 +287,7 @@ public class EntrySyncService {
                     );
                 }
 
-                personalSyncPolicy.requirePrivateAccount(existing.getAccount());
+                personalSyncPolicy.requirePersonalOperationAccount(existing.getAccount(), eventTime != null);
 
                 if (!expectedVersion.equals(existing.getVersion())) {
                     throw new EntryVersionConflictException(existing);

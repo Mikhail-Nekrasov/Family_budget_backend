@@ -31,7 +31,7 @@ class SharedEntryApiIntegrationTest
     extends AbstractGroupApiIntegrationTest {
 
     @Test
-    void memberCanReadSharedAccountEntriesUntilAccessIsRevoked()
+    void legacySharingDoesNotDiscloseEarlierEntriesAndKeepsRetainedReadRouteAfterRevocation()
             throws Exception {
 
         User accountOwner = createUser("shared_entries_owner");
@@ -80,9 +80,7 @@ class SharedEntryApiIntegrationTest
                 .param("type", "EXPENSE")
                 .param("size", "1"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.totalElements").value(1))
-            .andExpect(jsonPath("$.content[0].title")
-                .value("Historical expense"));
+            .andExpect(jsonPath("$.totalElements").value(0));
 
         mockMvc.perform(delete(
                     "/api/groups/{groupId}/accounts/{accountId}",
@@ -99,15 +97,16 @@ class SharedEntryApiIntegrationTest
                     group.getId(), account.getAccount_id()
                 )
                 .with(user(owner.getUsername())))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.totalElements").value(0));
     }
 
     @ParameterizedTest
     @CsvSource({
         "READ, 403, 90, true",
-        "EDIT, 204, 100, false"
+        "EDIT, 403, 90, true"
     })
-    void deletingSharedEntryRequiresEditPermission(
+    void deletingSharedEntryWithoutGroupContextIsDenied(
             AccountPermission permission,
             int expectedStatus,
             int expectedBalance,
@@ -182,9 +181,9 @@ class SharedEntryApiIntegrationTest
     @ParameterizedTest
     @CsvSource({
         "READ, 403, 100, 0",
-        "EDIT, 201, 90, 1"
+        "EDIT, 403, 100, 0"
     })
-    void creatingSharedEntryRequiresEditPermission(
+    void creatingSharedEntryWithoutGroupContextIsDenied(
             AccountPermission permission,
             int expectedStatus,
             int expectedBalance,
@@ -260,44 +259,18 @@ class SharedEntryApiIntegrationTest
                 .compareTo(reloaded.getAmount())
         );
 
-        if (permission == AccountPermission.EDIT) {
-            // The expense belongs to the account owner's financial records.
-            mockMvc.perform(get("/api/entries")
-                    .with(user(accountOwner.getUsername())))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].title")
-                    .value("Shared expense"));
-
-            // It does not enter the acting user's personal records.
-            mockMvc.perform(get("/api/entries")
-                    .with(user(owner.getUsername())))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(0));
-
-            // Revoking access also removes access through the group.
-            accessRepository.delete(
-                accessRepository.findAccess(
-                    group.getId(),
-                    account.getAccount_id()
-                ).orElseThrow()
-            );
-            accessRepository.flush();
-
-            mockMvc.perform(get(
-                    "/api/groups/{groupId}/accounts/{accountId}/entries",
-                    group.getId(),
-                    account.getAccount_id()
-                ).with(user(owner.getUsername())))
-                .andExpect(status().isForbidden());
-        }
+        mockMvc.perform(get("/api/entries").with(user(accountOwner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get("/api/entries").with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
     }
 
     @ParameterizedTest
     @CsvSource({
         "READ, 403, 90, 10",
-        "EDIT, 200, 75, 25"
+        "EDIT, 403, 90, 10"
     })
-    void editingSharedEntryRequiresEditPermission(
+    void editingSharedEntryWithoutGroupContextIsDenied(
             AccountPermission permission,
             int expectedStatus,
             int expectedBalance,
@@ -384,9 +357,7 @@ class SharedEntryApiIntegrationTest
         );
 
         assertEquals(
-            permission == AccountPermission.EDIT
-                ? "Updated expense"
-                : "Original expense",
+            "Original expense",
             reloadedEntry.getTitle()
         );
 
@@ -488,11 +459,11 @@ class SharedEntryApiIntegrationTest
 
     @ParameterizedTest
     @CsvSource({
-        "EDIT, EDIT, 200, 100, 175",
+        "EDIT, EDIT, 403, 90, 200",
         "READ, EDIT, 403, 90, 200",
         "EDIT, READ, 403, 90, 200"
     })
-    void movingSharedEntryRequiresEditPermissionOnBothAccounts(
+    void movingSharedEntryWithoutGroupContextIsDenied(
             AccountPermission sourcePermission,
             AccountPermission targetPermission,
             int expectedStatus,
@@ -680,7 +651,7 @@ class SharedEntryApiIntegrationTest
             )
         );
 
-        assertEquals(true, accountAccessService.canEdit(account, owner));
+        assertEquals(false, accountAccessService.canEdit(account, owner));
 
         // Revoke access through the API as the account owner.
         mockMvc.perform(delete(

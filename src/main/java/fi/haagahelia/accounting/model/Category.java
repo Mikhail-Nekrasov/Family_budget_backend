@@ -1,6 +1,9 @@
 package fi.haagahelia.accounting.model;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import jakarta.persistence.Convert;
 import java.util.UUID;
 
 import jakarta.persistence.CascadeType;
@@ -45,6 +48,34 @@ public class Category {
     @JoinColumn(name = "user_id")
     private User user;
 
+    @ManyToOne
+    @JoinColumn(name = "group_id", updatable = false)
+    private BudgetGroup group;
+
+    @Column(name = "group_color", length = 7)
+    private String groupColor;
+    @Column(name = "group_icon_key", length = 64)
+    private String groupIconKey;
+    @Convert(converter = GroupCategoryNamesConverter.class)
+    @Column(name = "group_name_overrides", columnDefinition = "text")
+    private Map<String, String> groupNameOverrides;
+
+    public String getGroupColor() { return groupColor; }
+    public String getGroupIconKey() { return groupIconKey; }
+    public Map<String, String> getGroupNameOverrides() {
+        return groupNameOverrides == null ? Map.of() : Map.copyOf(groupNameOverrides);
+    }
+    public void setGroupAppearance(String color, String iconKey) {
+        if (group == null) throw new IllegalStateException("Group category is required");
+        groupColor = color; groupIconKey = iconKey;
+    }
+    public void renameGroupDefault(String language, String name) {
+        if (group == null || defaultKey == null) throw new IllegalStateException("Default group category is required");
+        var names = new TreeMap<>(getGroupNameOverrides());
+        if (name == null) names.remove(language); else names.put(language, name);
+        groupNameOverrides = names;
+    }
+
     public Category() {
     }
 
@@ -58,6 +89,19 @@ public class Category {
         Category category = new Category(name, type, user);
         category.defaultKey = defaultKey;
         return category;
+    }
+
+    public static Category forGroup(String name, EntryType type, BudgetGroup group, String defaultKey) {
+        if (group == null) throw new IllegalArgumentException("Group is required");
+        Category category = new Category(name, type, null);
+        category.group = group;
+        category.groupNameOverrides = new TreeMap<>();
+        category.defaultKey = defaultKey;
+        return category;
+    }
+
+    public BudgetGroup getGroup() {
+        return group;
     }
 
     public String getDefaultKey() {
@@ -101,6 +145,9 @@ public class Category {
     }
 
     public void setUser(User user) {
+        if (group != null && user != null) {
+            throw new IllegalStateException("A group category cannot have a personal owner");
+        }
         this.user = user;
     }
 
@@ -109,7 +156,7 @@ public class Category {
     }
 
     public boolean isGlobal() {
-        return this.user == null;
+        return this.user == null && this.group == null;
     }
 
     public void assignSyncId(UUID syncId) {

@@ -26,6 +26,6 @@ public class EntrySecurity {
         User currentUser = userRepository.findByUsername(auth.getName());
         if (currentUser == null) return false;
 
-        return entry.getUser().getId().equals(currentUser.getId());
+        return entry.getUser() != null && entry.getUser().getId().equals(currentUser.getId());
     }
 }

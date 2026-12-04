@@ -20,6 +20,12 @@ import java.time.LocalDateTime;
 
 public interface EntryRepository extends JpaRepository<Entry, Long> {
 
+    java.util.Optional<Entry> findBySyncId(java.util.UUID syncId);
+
+    Page<Entry> findByGroup_IdOrderByDateTimeDescIdDesc(Long groupId, Pageable pageable);
+    boolean existsByAccount(Account account);
+    boolean existsByCategory(fi.haagahelia.accounting.model.Category category);
+
     //List<Entry> findByType(EntryType type, Pageable pageable);
     Page<Entry> findByType(EntryType type, Pageable pageable);
     Page<Entry> findAll(Pageable pageable);

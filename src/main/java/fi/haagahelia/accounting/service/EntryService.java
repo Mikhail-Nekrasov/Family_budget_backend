@@ -155,6 +155,7 @@ public class EntryService {
         }
 
         Account account = entry.getAccount();
+        entry.recordCreation(currentUser);
         entry.setUser(account.getUser());
         entry.setLastEditedBy(currentUser);
         BigDecimal balance = account.getAmount() != null
