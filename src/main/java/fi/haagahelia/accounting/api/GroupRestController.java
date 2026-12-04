@@ -119,6 +119,11 @@ public class GroupRestController {
         return groupService.getGroup(id, getCurrentUser(auth));
     }
 
+    @PutMapping("/{id}")
+    public GroupResponse updateGroup(@PathVariable Long id, @RequestBody CreateGroupRequest request, Authentication auth) {
+        return groupService.updateGroup(id, request, getCurrentUser(auth));
+    }
+
     @GetMapping("/sync-memberships")
     public ResponseEntity<List<GroupSyncMembership>> syncMemberships(Authentication auth) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

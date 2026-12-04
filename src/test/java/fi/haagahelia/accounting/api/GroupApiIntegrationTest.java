@@ -86,6 +86,31 @@ class GroupApiIntegrationTest
     }
 
     @Test
+    void onlyOwnerCanEditDetailsAndSetTheOwnersSummaryPreference() throws Exception {
+        var group = groupRepository.saveAndFlush(new BudgetGroup("Before", owner));
+        var member = createUser("group_edit_member");
+        membershipRepository.saveAndFlush(new GroupMembership(group, owner));
+        membershipRepository.saveAndFlush(new GroupMembership(group, member));
+        String endpoint = "/api/groups/" + group.getId();
+        String body = """
+            {"name":"After","description":"Trip budget","iconKey":"business",
+             "iconColor":"#365CB8","showInPersonalBudget":true}
+            """;
+        mockMvc.perform(put(endpoint).with(user(member.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(put(endpoint).with(user(owner.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("After"))
+            .andExpect(jsonPath("$.description").value("Trip budget"));
+        mockMvc.perform(get(endpoint + "/display-preference").with(user(owner.getUsername())))
+            .andExpect(jsonPath("$.showInPersonalBudget").value(true));
+        mockMvc.perform(get(endpoint + "/display-preference").with(user(member.getUsername())))
+            .andExpect(jsonPath("$.showInPersonalBudget").value(false));
+    }
+
+    @Test
     void createsGroupAndOwnerMembership() throws Exception {
         mockMvc.perform(post("/api/groups")
                 .with(user(owner.getUsername()))

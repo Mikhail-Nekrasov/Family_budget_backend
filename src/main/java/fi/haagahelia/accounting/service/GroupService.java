@@ -77,6 +77,40 @@ public class GroupService {
 
     @Transactional
     public GroupResponse createGroup(CreateGroupRequest request, User currentUser) {
+        var details = validateDetails(request);
+        subscription.requireSubscription(currentUser.getId());
+        BudgetGroup group = new BudgetGroup(details.name(), currentUser);
+        group.setAppearance(details.description(), details.iconKey(), details.iconColor());
+        groupRepository.save(group);
+
+        GroupMembership membership = new GroupMembership(group, currentUser);
+        membership.setShowInPersonalBudget(Boolean.TRUE.equals(request.showInPersonalBudget()));
+        membershipRepository.save(membership);
+        categoryTemplates.createForNewGroup(group);
+
+        return subscription.response(group);
+    }
+
+    @Transactional
+    public GroupResponse updateGroup(Long groupId, CreateGroupRequest request, User actor) {
+        BudgetGroup group = lockGroup(groupId);
+        GroupMembership membership = requireMember(group, actor);
+        if (!isOwner(group, actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group owner can edit the group");
+        }
+        subscription.requireWritable(group);
+        var details = validateDetails(request);
+        group.setName(details.name());
+        group.setAppearance(details.description(), details.iconKey(), details.iconColor());
+        if (request.showInPersonalBudget() != null) {
+            membership.setShowInPersonalBudget(request.showInPersonalBudget());
+        }
+        return subscription.response(group);
+    }
+
+    private record GroupDetails(String name, String description, String iconKey, String iconColor) {}
+
+    private GroupDetails validateDetails(CreateGroupRequest request) {
         String name = request.name();
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(
@@ -102,17 +136,7 @@ public class GroupService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid group appearance");
         }
 
-        subscription.requireSubscription(currentUser.getId());
-        BudgetGroup group = new BudgetGroup(normalizedName, currentUser);
-        group.setAppearance(description, iconKey, iconColor);
-        groupRepository.save(group);
-
-        GroupMembership membership = new GroupMembership(group, currentUser);
-        membership.setShowInPersonalBudget(Boolean.TRUE.equals(request.showInPersonalBudget()));
-        membershipRepository.save(membership);
-        categoryTemplates.createForNewGroup(group);
-
-        return subscription.response(group);
+        return new GroupDetails(normalizedName, description, iconKey, iconColor);
     }
 
     @Transactional(readOnly = true)
