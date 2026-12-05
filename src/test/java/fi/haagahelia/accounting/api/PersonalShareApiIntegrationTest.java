@@ -74,6 +74,35 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
             .andExpect(jsonPath("$[?(@.name == 'Private groceries')].iconKey").value(org.hamcrest.Matchers.contains("groceries")));
     }
 
+    @Test void hiddenBalanceIsWithheldFromAnotherMemberAcrossAccountReads() throws Exception {
+        long shareId = open(false).path("id").longValue();
+        String path = root() + "/" + shareId + "/balance-visibility";
+        mockMvc.perform(put(path).with(user(member.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content("{\"visible\":false}"))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(put(path).with(user(owner.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content("{\"visible\":false}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showBalance").value(false));
+        mockMvc.perform(get(root()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].balanceVisible").value(false))
+            .andExpect(jsonPath("$[0].balance").isEmpty());
+        mockMvc.perform(get(root()).with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].balance").value(123.45));
+        mockMvc.perform(get("/api/groups/" + group.getId() + "/accounts").with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].amount").isEmpty());
+        mockMvc.perform(get("/api/groups/" + group.getId() + "/budget-snapshot").with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.shares[0].account.balance").isEmpty());
+    }
+
+    @Test void accountCanBeSharedWithItsBalanceHiddenFromTheStart() throws Exception {
+        mockMvc.perform(post(root()+"/source-accounts/"+account.getAccount_id()+"/commands/"+UUID.randomUUID())
+            .with(user(owner.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(new Open(null, false, false, false))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.showBalance").value(false));
+        mockMvc.perform(get(root()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].balance").isEmpty());
+    }
+
     @Test void defaultDisclosesActualNewCreationsRatherThanEditableDate() throws Exception {
         expense("Before access"); long id=open(false).path("id").longValue(); expense("Created during access, backdated");
         JsonNode rows=operations(id,false); assertEquals(1,rows.path("totalElements").longValue());

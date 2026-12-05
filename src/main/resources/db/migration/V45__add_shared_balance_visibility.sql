@@ -1,0 +1,1 @@
+ALTER TABLE personal_share ADD COLUMN show_balance BOOLEAN NOT NULL DEFAULT TRUE;

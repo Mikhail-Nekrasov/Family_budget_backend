@@ -52,8 +52,8 @@ public class PersonalShareService {
     private static final String READ="""
         SELECT s.*,p.opened_at,p.closed_at,p.revealed_all,
           EXISTS(SELECT 1 FROM personal_share_period z WHERE z.share_id=s.id AND z.revealed_all) AS previously_revealed,
-          (s.active AND a.account_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id)) AS visible,
-          CASE WHEN s.active AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id) THEN a.amount ELSE NULL END AS visible_balance,
+          (s.active AND (s.show_balance OR s.owner_id=?) AND a.account_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id)) AS visible,
+          CASE WHEN s.active AND (s.show_balance OR s.owner_id=?) AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id) THEN a.amount ELSE NULL END AS visible_balance,
           CASE WHEN s.active THEN a.name ELSE s.account_name END AS display_name,
           CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon,
           CASE WHEN s.active THEN (SELECT p.settings ->> ('account:' || s.account_sync_id || ':color')
@@ -61,16 +61,16 @@ public class PersonalShareService {
         FROM personal_share s LEFT JOIN account a ON a.account_id=s.source_account_id
         JOIN LATERAL(SELECT * FROM personal_share_period p WHERE p.share_id=s.id ORDER BY p.id DESC LIMIT 1) p ON TRUE
         """;
-    private List<Share> read(Long groupId, Long shareId) {
+    private List<Share> read(Long groupId, Long shareId, Long viewerId) {
         return jdbc.query(READ+" WHERE s.group_id=?"+(shareId==null ? "" : " AND s.id=?")+" ORDER BY s.id",
             (rs,index) -> new Share(rs.getLong("id"),rs.getLong("version"),rs.getObject("source_account_id") == null ? rs.getLong("original_account_id") : rs.getLong("source_account_id"),
                 rs.getObject("account_sync_id",UUID.class),rs.getLong("owner_id"),rs.getString("owner_username"),
                 rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getString("display_color"),rs.getBoolean("active"),
-                rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
-                rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed")), shareId==null ? new Object[]{groupId} : new Object[]{groupId,shareId});
+                rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),rs.getBoolean("show_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
+                rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed")), shareId==null ? new Object[]{viewerId,viewerId,groupId} : new Object[]{viewerId,viewerId,groupId,shareId});
     }
     private Share share(Long groupId,Long shareId) {
-        return read(groupId,shareId).stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Shared account not found"));
+        return read(groupId,shareId,null).stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Shared account not found"));
     }
     private record OpenCommand(Long groupId,Long accountId,Open request) {}
     private record CloseCommand(Long groupId,Long shareId) {}
@@ -92,6 +92,9 @@ public class PersonalShareService {
             Long id=jdbc.queryForObject("SELECT id FROM personal_share WHERE group_id=? AND account_sync_id=?",Long.class,groupId,account.getSyncId());
             Share current=share(groupId,id);
             if (request.revealAllHistory() && !current.revealedAllInCurrentPeriod()) jdbc.queryForObject("SELECT reveal_personal_share(?)",Object.class,id);
+            if (request.showBalance() != null) {
+                updateBalanceVisibility(groupId, id, request.showBalance());
+            }
             Share after=share(groupId,id);
             history.record(groupId,actor,"PERSONAL_SHARE_OPEN",id,account.getSyncId(),accountId,before==null ? null : auditState(before),auditState(after));
             return after;
@@ -109,8 +112,27 @@ public class PersonalShareService {
             return after;
         });
     }
+    @Transactional
+    public Share setBalanceVisibility(Long groupId, Long shareId, Boolean visible, User actor) {
+        BudgetGroup currentGroup = group(groupId, actor, true, true);
+        Share before = share(groupId, shareId);
+        if (!before.ownerId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN, "Only the account owner can change balance visibility");
+        if (visible == null) fail(HttpStatus.BAD_REQUEST, "Balance visibility is required");
+        if (!before.active()) fail(HttpStatus.CONFLICT, "Account access is closed");
+        if (visible) subscription.requireWritable(currentGroup);
+        updateBalanceVisibility(groupId, shareId, visible);
+        return share(groupId, shareId);
+    }
+
+    private void updateBalanceVisibility(Long groupId, Long shareId, boolean visible) {
+        jdbc.update("""
+            UPDATE personal_share SET show_balance=?, version=version+1
+            WHERE id=? AND group_id=? AND show_balance IS DISTINCT FROM ?
+            """, visible, shareId, groupId, visible);
+    }
+
     @Transactional(readOnly=true)
-    public List<Share> list(Long groupId,User actor) { group(groupId,actor,true,false); return read(groupId,null); }
+    public List<Share> list(Long groupId,User actor) { group(groupId,actor,true,false); return read(groupId,null,actor.getId()); }
     public boolean hasHistory(Long groupId) {
         return jdbc.queryForObject("SELECT count(*) FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id WHERE s.group_id=?",Long.class,groupId)>0;
     }

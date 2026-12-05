@@ -43,6 +43,11 @@ public class PersonalShareRestController {
             @PathVariable UUID commandId, Authentication authentication) {
         return response(shares.close(groupId, shareId, commandId, actor(authentication)));
     }
+    @PutMapping("/{shareId}/balance-visibility")
+    public Share setBalanceVisibility(@PathVariable Long groupId, @PathVariable Long shareId,
+            @RequestBody BalanceVisibility request, Authentication authentication) {
+        return shares.setBalanceVisibility(groupId, shareId, request.visible(), actor(authentication));
+    }
     @GetMapping("/{shareId}/operations")
     public PageResponse<Operation> operations(@PathVariable Long groupId, @PathVariable Long shareId,
             @RequestParam(defaultValue="false") boolean includeDeleted,

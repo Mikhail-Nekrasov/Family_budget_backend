@@ -142,6 +142,9 @@ public class GroupAccountService {
             );
         }
 
+        var hiddenBalances = personalShares.list(groupId, currentUser).stream()
+            .filter(share -> share.active() && !share.balanceVisible() && !share.ownerId().equals(currentUser.getId()))
+            .map(share -> share.accountId()).collect(java.util.stream.Collectors.toSet());
         return accessRepository.findSharedAccounts(groupId)
             .stream()
             .map(access -> {
@@ -151,7 +154,7 @@ public class GroupAccountService {
                     groupId,
                     account.getAccount_id(),
                     account.getName(),
-                    account.getAmount(),
+                    hiddenBalances.contains(account.getAccount_id()) ? null : account.getAmount(),
                     account.getUser().getId(),
                     access.getPermission(),
                     account.getCurrencyCode(),
