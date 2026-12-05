@@ -57,8 +57,9 @@ public class PersonalShareService {
           CASE WHEN s.active THEN a.name ELSE s.account_name END AS display_name,
           CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon,
           CASE WHEN s.active THEN (SELECT p.settings ->> ('account:' || s.account_sync_id || ':color')
-            FROM budget_preferences p WHERE p.user_id=s.owner_id) END AS display_color
+            FROM budget_preferences p WHERE p.user_id=s.owner_id) END AS display_color, d.hidden AS viewer_hidden, d.archived_at AS viewer_archived_at
         FROM personal_share s LEFT JOIN account a ON a.account_id=s.source_account_id
+        LEFT JOIN shared_account_viewer_preference d ON d.account_sync_id=s.account_sync_id AND d.user_id=?
         JOIN LATERAL(SELECT * FROM personal_share_period p WHERE p.share_id=s.id ORDER BY p.id DESC LIMIT 1) p ON TRUE
         """;
     private List<Share> read(Long groupId, Long shareId, Long viewerId) {
@@ -67,7 +68,11 @@ public class PersonalShareService {
                 rs.getObject("account_sync_id",UUID.class),rs.getLong("owner_id"),rs.getString("owner_username"),
                 rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getString("display_color"),rs.getBoolean("active"),
                 rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),rs.getBoolean("show_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
-                rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed")), shareId==null ? new Object[]{viewerId,viewerId,groupId} : new Object[]{viewerId,viewerId,groupId,shareId});
+                rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed"),
+                rs.getObject("viewer_hidden") == null ? null
+                    : new AccountDisplay(rs.getBoolean("viewer_hidden"), instant(rs,"viewer_archived_at"))),
+            shareId==null ? new Object[]{viewerId,viewerId,viewerId,groupId}
+                : new Object[]{viewerId,viewerId,viewerId,groupId,shareId});
     }
     private Share share(Long groupId,Long shareId) {
         return read(groupId,shareId,null).stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Shared account not found"));
@@ -122,6 +127,33 @@ public class PersonalShareService {
         if (visible) subscription.requireWritable(currentGroup);
         updateBalanceVisibility(groupId, shareId, visible);
         return share(groupId, shareId);
+    }
+
+    @Transactional
+    public AccountDisplay saveViewerDisplay(Long groupId, Long shareId, SaveAccountDisplay request, User actor) {
+        group(groupId, actor, true, true);
+        Share shared = share(groupId, shareId);
+        if (!shared.active() || shared.ownerId().equals(actor.getId())) {
+            fail(HttpStatus.FORBIDDEN, "Only a current viewer of a shared account can set its display preferences");
+        }
+        if (request.hidden() == null || request.archived() == null) {
+            fail(HttpStatus.BAD_REQUEST, "Hidden and archived must both be provided");
+        }
+
+        String conflict = Boolean.TRUE.equals(request.importLocal()) ? "DO NOTHING" : """
+            DO UPDATE SET hidden = EXCLUDED.hidden,
+              archived_at = CASE WHEN EXCLUDED.archived_at IS NOT NULL
+                THEN COALESCE(shared_account_viewer_preference.archived_at, EXCLUDED.archived_at) ELSE NULL END
+            """;
+        jdbc.update("""
+            INSERT INTO shared_account_viewer_preference (user_id, account_sync_id, hidden, archived_at)
+            VALUES (?, ?, ?, CASE WHEN ? THEN statement_timestamp() ELSE NULL END)
+            ON CONFLICT (user_id, account_sync_id)
+            """ + conflict, actor.getId(), shared.accountSyncId(), request.hidden(), request.archived());
+        return jdbc.queryForObject("""
+            SELECT hidden, archived_at FROM shared_account_viewer_preference WHERE user_id=? AND account_sync_id=?
+            """, (rs, row) -> new AccountDisplay(rs.getBoolean("hidden"), instant(rs, "archived_at")),
+            actor.getId(), shared.accountSyncId());
     }
 
     private void updateBalanceVisibility(Long groupId, Long shareId, boolean visible) {

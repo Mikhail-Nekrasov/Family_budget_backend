@@ -62,6 +62,17 @@ class GroupLifecycleApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
 
     @Test
+    void ownerCanAssignAnotherMemberAndLeaveInOneRequest() throws Exception {
+        mockMvc.perform(get(root() + "/ownership-candidates").with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].eligible").value(true));
+        var selection = java.util.Map.of("userId", recipient.getId());
+        send(admin, post(root() + "/assign-owner-and-leave"), selection).andExpect(status().isForbidden());
+        send(owner, post(root() + "/assign-owner-and-leave"), selection).andExpect(status().isNoContent());
+        assertEquals(recipient.getId(), groups.getGroup(groupId, recipient).ownerId());
+        mockMvc.perform(get(root()).with(user(owner.getUsername()))).andExpect(status().isForbidden());
+    }
+
+    @Test
     void onlyIntendedMemberCanAcceptAndFormerOwnerCanLeave() throws Exception {
         send(admin, post(root() + "/ownership-offer"), java.util.Map.of("recipientId", recipient.getId()))
             .andExpect(status().isForbidden());

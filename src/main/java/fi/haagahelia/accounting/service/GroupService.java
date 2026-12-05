@@ -402,6 +402,40 @@ public class GroupService {
         membershipRepository.deleteByGroup_IdAndUser(groupId, user);
     }
 
+    public record OwnershipCandidate(Long userId, String username, boolean eligible) {}
+
+    @Transactional(readOnly = true)
+    public List<OwnershipCandidate> ownershipCandidates(Long groupId, User actor) {
+        BudgetGroup group = requireMembership(groupId, actor);
+        requireGroupOwner(group, actor);
+        return membershipRepository.findByGroup_IdOrderByJoinedAtAscIdAsc(groupId).stream()
+            .filter(member -> !member.getUser().getId().equals(actor.getId()))
+            .map(member -> new OwnershipCandidate(member.getUser().getId(), member.getUser().getUsername(),
+                subscription.access(member.getUser().getId()).canCreateGroups()))
+            .toList();
+    }
+
+    private void requireGroupOwner(BudgetGroup group, User actor) {
+        if (!isOwner(group, actor)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the owner can assign ownership");
+    }
+
+    @Transactional
+    public void assignOwnershipAndLeave(Long groupId, Long successorId, User actor) {
+        BudgetGroup group = lockGroup(groupId);
+        requireMember(group, actor);
+        requireGroupOwner(group, actor);
+        if (successorId == null || successorId.equals(actor.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose another current group member");
+        }
+        GroupMembership successor = membershipRepository.findByGroup_IdAndUser_Id(groupId, successorId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group member not found"));
+        subscription.requireSubscription(successorId);
+        successor.setRole(GroupMemberRole.MEMBER);
+        group.acceptOwnership(successor.getUser());
+        groupRepository.flush();
+        removeMembership(group, actor);
+    }
+
     @Transactional
     public void leaveGroup(Long groupId, User currentUser) {
         BudgetGroup group = lockGroup(groupId);

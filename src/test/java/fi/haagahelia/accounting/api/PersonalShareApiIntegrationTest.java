@@ -103,6 +103,37 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$[0].balance").isEmpty());
     }
 
+    @Test void viewerDisplayIsPrivateAndAnOldDeviceCannotOverwriteItsServerValue() throws Exception {
+        long shareId = open(false).path("id").longValue();
+        String path = root() + "/" + shareId + "/viewer-display";
+        String hideAndArchive = json.writeValueAsString(java.util.Map.of("hidden", true, "archived", true));
+        mockMvc.perform(put(path).with(user(member.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(hideAndArchive))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(true))
+            .andExpect(jsonPath("$.archivedAt").isNotEmpty());
+
+        mockMvc.perform(get("/api/groups/" + group.getId() + "/budget-snapshot").with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.shares[0].account.display.hidden").value(true));
+        mockMvc.perform(get(root()).with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].display").isEmpty());
+        mockMvc.perform(put(path).with(user(owner.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(hideAndArchive))
+            .andExpect(status().isForbidden());
+
+        String restore = json.writeValueAsString(java.util.Map.of("hidden", false, "archived", false));
+        mockMvc.perform(put(path).with(user(member.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(restore))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(false)).andExpect(jsonPath("$.archivedAt").isEmpty());
+        String oldDevice = json.writeValueAsString(java.util.Map.of("hidden", true, "archived", true, "importLocal", true));
+        mockMvc.perform(put(path).with(user(member.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(oldDevice))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(false)).andExpect(jsonPath("$.archivedAt").isEmpty());
+        close(shareId).andExpect(status().isOk());
+        mockMvc.perform(put(path).with(user(member.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(hideAndArchive))
+            .andExpect(status().isForbidden());
+    }
+
     @Test void defaultDisclosesActualNewCreationsRatherThanEditableDate() throws Exception {
         expense("Before access"); long id=open(false).path("id").longValue(); expense("Created during access, backdated");
         JsonNode rows=operations(id,false); assertEquals(1,rows.path("totalElements").longValue());

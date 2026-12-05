@@ -124,6 +124,19 @@ public class GroupRestController {
         return groupService.updateGroup(id, request, getCurrentUser(auth));
     }
 
+    public record Successor(Long userId) {}
+
+    @GetMapping("/{id}/ownership-candidates")
+    public List<GroupService.OwnershipCandidate> ownershipCandidates(@PathVariable Long id, Authentication auth) {
+        return groupService.ownershipCandidates(id, getCurrentUser(auth));
+    }
+
+    @PostMapping("/{id}/assign-owner-and-leave")
+    public ResponseEntity<Void> assignOwnerAndLeave(@PathVariable Long id, @RequestBody Successor successor, Authentication auth) {
+        groupService.assignOwnershipAndLeave(id, successor.userId(), getCurrentUser(auth));
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/sync-memberships")
     public ResponseEntity<List<GroupSyncMembership>> syncMemberships(Authentication auth) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
