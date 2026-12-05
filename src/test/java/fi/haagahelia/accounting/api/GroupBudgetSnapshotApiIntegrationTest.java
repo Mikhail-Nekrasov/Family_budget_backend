@@ -48,6 +48,29 @@ class GroupBudgetSnapshotApiIntegrationTest extends AbstractGroupApiIntegrationT
     }
 
     @Test
+    void summaryAvailabilityAndSelectionAreIndependentPerMember() throws Exception {
+        groups.setDisplayPreference(group.getId(), new GroupDisplayPreference(true), member);
+        String route = "/api/groups/sync-memberships";
+        mockMvc.perform(get(route).with(user(member.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].showInPersonalBudget").value(true))
+            .andExpect(jsonPath("$[0].selectedInSummary").value(false));
+
+        groups.setDisplayPreference(group.getId(), new GroupDisplayPreference(null, true), member);
+        groups.setDisplayPreference(group.getId(), new GroupDisplayPreference(false), member);
+        mockMvc.perform(get(route).with(user(member.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].showInPersonalBudget").value(false))
+            .andExpect(jsonPath("$[0].selectedInSummary").value(true));
+
+        groups.setDisplayPreference(group.getId(), new GroupDisplayPreference(true), member);
+        mockMvc.perform(get(route).with(user(member.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].showInPersonalBudget").value(true))
+            .andExpect(jsonPath("$[0].selectedInSummary").value(true));
+        mockMvc.perform(get(route).with(user(owner.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].showInPersonalBudget").value(false))
+            .andExpect(jsonPath("$[0].selectedInSummary").value(false));
+    }
+
+    @Test
     void conditionalRefreshChecksMembershipAndIncludesPreferenceChanges() throws Exception {
         String route = "/api/groups/" + group.getId() + "/budget-snapshot";
         String membershipRoute = "/api/groups/sync-memberships";

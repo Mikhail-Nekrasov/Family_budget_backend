@@ -151,7 +151,7 @@ public class GroupService {
     public List<GroupSyncMembership> getSyncMemberships(User user) {
         return membershipRepository.findSyncMemberships(user).stream()
             .map(membership -> new GroupSyncMembership(subscription.response(membership.getGroup()),
-                membership.isShowInPersonalBudget()))
+                membership.isShowInPersonalBudget(), membership.isSelectedInSummary()))
             .toList();
     }
 
@@ -175,18 +175,27 @@ public class GroupService {
     @Transactional(readOnly = true)
     public GroupDisplayPreference getDisplayPreference(Long groupId, User actor) {
         BudgetGroup group = requireMembership(groupId, actor);
-        return new GroupDisplayPreference(requireMember(group, actor).isShowInPersonalBudget());
+        GroupMembership membership = requireMember(group, actor);
+        return new GroupDisplayPreference(membership.isShowInPersonalBudget(), membership.isSelectedInSummary());
     }
 
     @Transactional
     public GroupDisplayPreference setDisplayPreference(Long groupId, GroupDisplayPreference preference, User actor) {
         BudgetGroup group = lockGroup(groupId);
         GroupMembership membership = requireMember(group, actor);
-        if (preference.showInPersonalBudget() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "showInPersonalBudget is required");
+        if (preference.showInPersonalBudget() == null && preference.selectedInSummary() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A display preference is required");
         }
-        membership.setShowInPersonalBudget(preference.showInPersonalBudget());
-        return new GroupDisplayPreference(membership.isShowInPersonalBudget());
+        if (preference.showInPersonalBudget() != null) {
+            membership.setShowInPersonalBudget(preference.showInPersonalBudget());
+        }
+        if (preference.selectedInSummary() != null) {
+            if (preference.selectedInSummary() && !membership.isShowInPersonalBudget()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "The group is unavailable for the summary");
+            }
+            membership.setSelectedInSummary(preference.selectedInSummary());
+        }
+        return new GroupDisplayPreference(membership.isShowInPersonalBudget(), membership.isSelectedInSummary());
     }
 
     private BudgetGroup lockGroup(Long groupId) {

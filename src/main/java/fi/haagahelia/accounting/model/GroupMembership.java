@@ -52,6 +52,13 @@ public class GroupMembership {
     @Column(name = "show_in_personal_budget", nullable = false)
     private boolean showInPersonalBudget;
 
+    @Column(name = "selected_in_summary", nullable = false)
+    private boolean selectedInSummary;
+
+    public void setSelectedInSummary(boolean selectedInSummary) {
+        this.selectedInSummary = selectedInSummary;
+    }
+
     public void setShowInPersonalBudget(boolean showInPersonalBudget) {
         this.showInPersonalBudget = showInPersonalBudget;
     }
