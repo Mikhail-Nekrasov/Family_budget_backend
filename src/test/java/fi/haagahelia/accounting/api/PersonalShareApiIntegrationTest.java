@@ -65,6 +65,9 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         long shareId = open(true).path("id").longValue();
         mockMvc.perform(get(root()).with(user(member.getUsername())))
             .andExpect(status().isOk()).andExpect(jsonPath("$[0].color").value("#335577"));
+        JsonNode projected = operations(shareId, false).path("content").get(0).path("data");
+        assertEquals("groceries", projected.path("categoryIconKey").asString());
+        assertEquals("#446688", projected.path("categoryColor").asString());
         mockMvc.perform(get(root() + "/" + shareId + "/entry-categories").with(user(member.getUsername())))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.name == 'Private groceries')].color").value(org.hamcrest.Matchers.contains("#446688")))

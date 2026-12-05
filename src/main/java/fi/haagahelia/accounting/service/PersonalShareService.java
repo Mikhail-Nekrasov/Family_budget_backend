@@ -124,7 +124,14 @@ public class PersonalShareService {
             """, Long.class, groupId, defaultKey) > 0;
     }
     private record Stored(String type,UUID syncId,JsonNode data,boolean deleted,long revision) {}
-    private ObjectNode sanitized(Long groupId,Share share,Stored row) {
+    private JsonNode activeShareAppearance(Share share) {
+        if (!share.active()) return json.createObjectNode();
+        var rows = jdbc.queryForList("SELECT CAST(settings AS text) FROM budget_preferences WHERE user_id=?",
+            String.class, share.ownerId());
+        return rows.isEmpty() ? json.createObjectNode() : json.readTree(rows.get(0));
+    }
+
+    private ObjectNode sanitized(Long groupId,Share share,Stored row,JsonNode appearance) {
         JsonNode source=row.data(); ObjectNode result=json.createObjectNode();
         for (String key : List.of("id","syncId","version","type","dateTime","description","createdByUserId","recordedAt","lastEditedByUserId")) {
             JsonNode value=source.get(key); if(value!=null) result.set(key,value);
@@ -150,6 +157,14 @@ public class PersonalShareService {
                     result.put("categoryColor",(String)c.get("group_color")); result.put("categoryIconKey",(String)c.get("group_icon_key"));
                 }
             }
+            JsonNode categorySyncId = source.get("categorySyncId");
+            if (categorySyncId != null && !categorySyncId.isNull()) {
+                String prefix = "category:" + categorySyncId.asString() + ":";
+                if (result.path("categoryIconKey").isMissingNode() || result.path("categoryIconKey").isNull())
+                    result.put("categoryIconKey", appearance.path(prefix + "icon").asText(null));
+                if (result.path("categoryColor").isMissingNode() || result.path("categoryColor").isNull())
+                    result.put("categoryColor", appearance.path(prefix + "color").asText(null));
+            }
         }
         return result;
     }
@@ -160,7 +175,7 @@ public class PersonalShareService {
             (rs,index)->new Stored("ENTRY",syncId,json.readTree(rs.getString("data")),rs.getBoolean("deleted"),rs.getLong("last_event_id")),shareId,syncId);
         if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Entry is not disclosed to this group");
         Stored row=rows.get(0);
-        return new Operation("ENTRY",syncId,row.data().path("version").longValue(),row.revision(),row.deleted(),sanitized(groupId,share,row));
+        return new Operation("ENTRY",syncId,row.data().path("version").longValue(),row.revision(),row.deleted(),sanitized(groupId,share,row,activeShareAppearance(share)));
     }
 
     private static Pageable page(int page,int size) {
@@ -179,7 +194,8 @@ public class PersonalShareService {
     @Transactional(readOnly=true)
     public PageResponse<Operation> operations(Long groupId,Long shareId,User actor,boolean includeDeleted,int page,int size) {
         group(groupId,actor,true,false); Share share=share(groupId,shareId);
-        var rows=stored(shareId,null,null,includeDeleted,page,size).map(r->new Operation(r.type(),r.syncId(),r.data().path("version").longValue(),r.revision(),r.deleted(),sanitized(groupId,share,r)));
+        JsonNode appearance = activeShareAppearance(share);
+        var rows=stored(shareId,null,null,includeDeleted,page,size).map(r->new Operation(r.type(),r.syncId(),r.data().path("version").longValue(),r.revision(),r.deleted(),sanitized(groupId,share,r,appearance)));
         return new PageResponse<>(rows.getContent(),rows.getNumber(),rows.getSize(),rows.getTotalElements(),rows.getTotalPages());
     }
     @Transactional(readOnly=true)
@@ -187,8 +203,9 @@ public class PersonalShareService {
         group(groupId,actor,true,false);
         var ids=jdbc.queryForList("SELECT id FROM personal_share WHERE group_id=? AND (original_account_id=? OR source_account_id=?)",Long.class,groupId,accountId,accountId);
         if(ids.isEmpty()) fail(HttpStatus.FORBIDDEN,"Account was not shared with this group"); Share share=share(groupId,ids.get(0));
+        JsonNode appearance = activeShareAppearance(share);
         return stored(share.id(),"ENTRY",type,false,page,size).map(r->{
-            ObjectNode data=sanitized(groupId,share,r); JsonNode date=data.get("dateTime");
+            ObjectNode data=sanitized(groupId,share,r,appearance); JsonNode date=data.get("dateTime");
             return new EntryResponse(data.path("id").longValue(),data.path("title").asString(),EntryType.valueOf(data.path("type").asString()),
                 data.path("amount").decimalValue(),date==null || date.isNull() ? null : LocalDateTime.parse(date.asString()),data.path("description").asString(),
                 share.accountId(),share.name(),data.path("categoryId").longValue(),data.path("categoryName").asString(),r.syncId(),data.path("version").longValue());
