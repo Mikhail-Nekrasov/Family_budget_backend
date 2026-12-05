@@ -54,6 +54,23 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         account=accountRepository.saveAndFlush(new Account("Private balance",new BigDecimal("123.45"),"",owner));
         category=categoryRepository.saveAndFlush(new Category("Private groceries",EntryType.EXPENSE,owner));
     }
+    @Test void groupSeesSharedAccountAndDisclosedCategoryAppearance() throws Exception {
+        var settings = json.createObjectNode()
+            .put("account:" + account.getSyncId() + ":color", "#335577")
+            .put("category:" + category.getSyncId() + ":color", "#446688")
+            .put("category:" + category.getSyncId() + ":icon", "groceries");
+        jdbc.update("INSERT INTO budget_preferences (user_id, version, settings) VALUES (?, 1, CAST(? AS jsonb))",
+            owner.getId(), json.writeValueAsString(settings));
+        expense("Earlier expense");
+        long shareId = open(true).path("id").longValue();
+        mockMvc.perform(get(root()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].color").value("#335577"));
+        mockMvc.perform(get(root() + "/" + shareId + "/entry-categories").with(user(member.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.name == 'Private groceries')].color").value(org.hamcrest.Matchers.contains("#446688")))
+            .andExpect(jsonPath("$[?(@.name == 'Private groceries')].iconKey").value(org.hamcrest.Matchers.contains("groceries")));
+    }
+
     @Test void defaultDisclosesActualNewCreationsRatherThanEditableDate() throws Exception {
         expense("Before access"); long id=open(false).path("id").longValue(); expense("Created during access, backdated");
         JsonNode rows=operations(id,false); assertEquals(1,rows.path("totalElements").longValue());

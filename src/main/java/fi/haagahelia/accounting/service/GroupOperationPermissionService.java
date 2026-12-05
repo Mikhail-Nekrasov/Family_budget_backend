@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.web.server.ResponseStatusException;
 
 import fi.haagahelia.accounting.api.dto.GroupOperationPermissionResponse;
+import fi.haagahelia.accounting.api.dto.GroupResponse;
 import fi.haagahelia.accounting.model.*;
 import fi.haagahelia.accounting.repository.*;
 
@@ -88,6 +89,17 @@ public class GroupOperationPermissionService {
         requireManager(group, account, member);
         return memberships.findByGroup_IdOrderByJoinedAtAscIdAsc(groupId).stream()
             .map(target -> effective(account, target)).toList();
+    }
+
+    @Transactional
+    public GroupOperationPermissionResponse getMyPermissions(Long groupId, Long accountId, User actor) {
+        BudgetGroup group = lockGroup(groupId);
+        GroupMembership member = requireMember(groupId, actor);
+        Account account = requireAccount(groupId, accountId);
+        if (account.getArchivedAt() != null || subscription.response(group).mode() != GroupResponse.Mode.ACTIVE) {
+            return new GroupOperationPermissionResponse(actor.getId(), false, false);
+        }
+        return effective(account, member);
     }
 
     @Transactional

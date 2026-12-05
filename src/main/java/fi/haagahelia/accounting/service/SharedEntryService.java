@@ -68,16 +68,35 @@ public class SharedEntryService {
     public List<CategoryChoice> categories(Long groupId,Long shareId,User actor) {
         Scope scope=scope(groupId,shareId,actor,false); User owner=scope.account().getUser();
         var result=new ArrayList<CategoryChoice>();
-        for(Category category:categories.findGroupCategories(groupId)) {
-            if(category.getDefaultKey()!=null) result.add(new CategoryChoice(null,null,category.getDefaultKey(),category.getName(),category.getType(),null));
+        var preferences = jdbc.queryForList("SELECT CAST(settings AS text) FROM budget_preferences WHERE user_id=?",
+            String.class, owner.getId());
+        JsonNode appearance = preferences.isEmpty() ? json.createObjectNode() : json.readTree(preferences.get(0));
+        var ownerCategories = categories.findByUser(owner);
+        for (Category category : categories.findGroupCategories(groupId)) {
+            String key = category.getDefaultKey();
+            if (key == null) continue;
+            Category source = ownerCategories.stream()
+                .filter(item -> key.equals(item.getDefaultKey()) && item.getType() == category.getType())
+                .findFirst().orElse(null);
+            String icon = category.getGroupIconKey() != null ? category.getGroupIconKey()
+                : categoryAppearance(appearance, source, "icon");
+            String color = category.getGroupColor() != null ? category.getGroupColor()
+                : categoryAppearance(appearance, source, "color");
+            result.add(new CategoryChoice(null, null, key, category.getName(), category.getType(), null, icon, color));
         }
-        for(Category category:categories.findByUser(owner)) {
-            if(category.getDefaultKey()==null && (owner.getId().equals(actor.getId()) || disclosedCategory(shareId,category))) {
-                result.add(new CategoryChoice(category.getCategory_id(),category.getSyncId(),null,category.getName(),category.getType(),owner.getUsername()));
+        for (Category category : ownerCategories) {
+            if (category.getDefaultKey() == null && (owner.getId().equals(actor.getId()) || disclosedCategory(shareId, category))) {
+                result.add(new CategoryChoice(category.getCategory_id(), category.getSyncId(), null,
+                    category.getName(), category.getType(), owner.getUsername(),
+                    categoryAppearance(appearance, category, "icon"), categoryAppearance(appearance, category, "color")));
             }
         }
         return result;
     }
+    private static String categoryAppearance(JsonNode preferences, Category category, String field) {
+        return category == null ? null : preferences.path("category:" + category.getSyncId() + ":" + field).asText(null);
+    }
+
     private Category category(Scope scope,Long shareId,Long id,String key,EntryType type,User actor) {
         if((id==null)==(key==null)) fail(HttpStatus.BAD_REQUEST,"Choose one personal category or one default key");
         if(key!=null) {

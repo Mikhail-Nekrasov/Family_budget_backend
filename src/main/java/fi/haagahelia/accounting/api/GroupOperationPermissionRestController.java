@@ -33,6 +33,12 @@ public class GroupOperationPermissionRestController {
         return permissions.getPermissions(groupId, accountId, currentUser(auth));
     }
 
+    @GetMapping("/me")
+    public GroupOperationPermissionResponse getMyPermissions(@PathVariable Long groupId,
+            @PathVariable Long accountId, Authentication auth) {
+        return permissions.getMyPermissions(groupId, accountId, currentUser(auth));
+    }
+
     @PutMapping("/{userId}")
     public GroupOperationPermissionResponse setPermissions(@PathVariable Long groupId,
             @PathVariable Long accountId, @PathVariable Long userId,

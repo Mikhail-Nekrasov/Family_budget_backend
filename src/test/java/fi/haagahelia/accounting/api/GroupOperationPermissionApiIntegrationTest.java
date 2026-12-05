@@ -87,6 +87,23 @@ class GroupOperationPermissionApiIntegrationTest extends AbstractGroupApiIntegra
     }
 
     @Test
+    void memberCanReadOnlyTheirOwnEffectivePermissions() throws Exception {
+        String path = "/api/groups/{group}/accounts/{account}/operation-permissions/me";
+        mockMvc.perform(get(path, group.getId(), personal.getAccount_id()).with(user(member.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.userId").value(member.getId()))
+            .andExpect(jsonPath("$.ownOperations").value(false))
+            .andExpect(jsonPath("$.otherOperations").value(false));
+        grant(personal, member, false, true);
+        mockMvc.perform(get(path, group.getId(), personal.getAccount_id()).with(user(member.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ownOperations").value(false))
+            .andExpect(jsonPath("$.otherOperations").value(true));
+        mockMvc.perform(get(path, group.getId(), personal.getAccount_id()).with(user(outsider.getUsername())))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
     void groupAccountDefaultAllowsOwnOperationsButNotOthers() {
         permissions.requireCreate(group.getId(), communal.getAccount_id(), member);
         Entry own = authoredEntry(communal, member);

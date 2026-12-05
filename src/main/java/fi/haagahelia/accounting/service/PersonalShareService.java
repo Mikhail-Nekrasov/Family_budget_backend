@@ -55,7 +55,9 @@ public class PersonalShareService {
           (s.active AND a.account_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id)) AS visible,
           CASE WHEN s.active AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id) THEN a.amount ELSE NULL END AS visible_balance,
           CASE WHEN s.active THEN a.name ELSE s.account_name END AS display_name,
-          CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon
+          CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon,
+          CASE WHEN s.active THEN (SELECT p.settings ->> ('account:' || s.account_sync_id || ':color')
+            FROM budget_preferences p WHERE p.user_id=s.owner_id) END AS display_color
         FROM personal_share s LEFT JOIN account a ON a.account_id=s.source_account_id
         JOIN LATERAL(SELECT * FROM personal_share_period p WHERE p.share_id=s.id ORDER BY p.id DESC LIMIT 1) p ON TRUE
         """;
@@ -63,7 +65,7 @@ public class PersonalShareService {
         return jdbc.query(READ+" WHERE s.group_id=?"+(shareId==null ? "" : " AND s.id=?")+" ORDER BY s.id",
             (rs,index) -> new Share(rs.getLong("id"),rs.getLong("version"),rs.getObject("source_account_id") == null ? rs.getLong("original_account_id") : rs.getLong("source_account_id"),
                 rs.getObject("account_sync_id",UUID.class),rs.getLong("owner_id"),rs.getString("owner_username"),
-                rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getBoolean("active"),
+                rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getString("display_color"),rs.getBoolean("active"),
                 rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
                 rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed")), shareId==null ? new Object[]{groupId} : new Object[]{groupId,shareId});
     }
