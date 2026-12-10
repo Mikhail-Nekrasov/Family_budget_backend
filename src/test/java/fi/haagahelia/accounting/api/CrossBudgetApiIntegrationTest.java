@@ -281,6 +281,11 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         String endpoint = root() + "/entries/" + entry.getSyncId();
         mockMvc.perform(get(endpoint + "/move-targets").param("dateTime", operation.toString()).with(user(owner.getUsername())))
             .andExpect(status().isOk()).andExpect(jsonPath("$").value(org.hamcrest.Matchers.hasItem(target.getSyncId().toString())));
+        var incompatibleDate = operation.minusSeconds(172_800);
+        mockMvc.perform(get(endpoint + "/move-target-options").param("dateTime", incompatibleDate.toString())
+                .with(user(owner.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.accountSyncId == '%s')].availableOnDate", target.getSyncId()).value(false));
         UUID command = UUID.randomUUID();
         String movePath = endpoint + "/move/commands/" + command;
         var rejected = new Move(0L, target.getAccount_id(), null, groupCategory.getDefaultKey(),

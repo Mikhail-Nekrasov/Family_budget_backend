@@ -89,8 +89,16 @@ public class CrossBudgetEntryMoveService {
             "SELECT personal_share_covers_instant(?, ?)", Boolean.class, share, date.atOffset(ZoneOffset.UTC)));
     }
 
+    public record MoveTarget(UUID accountSyncId, boolean availableOnDate) {}
+
     @Transactional
     public List<UUID> targets(Long groupId, UUID syncId, Instant date, User actor) {
+        return targetOptions(groupId, syncId, date, actor).stream()
+            .filter(MoveTarget::availableOnDate).map(MoveTarget::accountSyncId).toList();
+    }
+
+    @Transactional
+    public List<MoveTarget> targetOptions(Long groupId, UUID syncId, Instant date, User actor) {
         access.group(groupId, actor, true);
         Entry entry = entries.findBySyncId(syncId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Account from = entry.getAccount();
@@ -103,13 +111,14 @@ public class CrossBudgetEntryMoveService {
                 SELECT source_account_id FROM personal_share WHERE group_id = ? AND active
             ))
             """, Long.class, from.getCurrencyCode(), from.getAccount_id(), groupId, groupId);
-        List<UUID> result = new ArrayList<>();
+        List<MoveTarget> result = new ArrayList<>();
         for (Long id : ids) {
             Account target = access.account(id);
-            if (!acceptsDate(groupId, target, date)) continue;
             var rights = permissions.getMyPermissions(groupId, id, actor);
             boolean own = entry.getCreatedBy() != null && actor.getId().equals(entry.getCreatedBy().getId());
-            if (own ? rights.ownOperations() : rights.otherOperations()) result.add(target.getSyncId());
+            if (own ? rights.ownOperations() : rights.otherOperations()) {
+                result.add(new MoveTarget(target.getSyncId(), acceptsDate(groupId, target, date)));
+            }
         }
         return result;
     }

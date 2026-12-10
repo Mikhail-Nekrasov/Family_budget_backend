@@ -52,6 +52,12 @@ public class CrossBudgetRestController {
         return moves.targets(groupId, syncId, dateTime, actor(auth));
     }
 
+    @GetMapping("/entries/{syncId}/move-target-options")
+    public java.util.List<CrossBudgetEntryMoveService.MoveTarget> moveTargetOptions(@PathVariable Long groupId,
+            @PathVariable UUID syncId, @RequestParam java.time.Instant dateTime, Authentication auth) {
+        return moves.targetOptions(groupId, syncId, dateTime, actor(auth));
+    }
+
     @PostMapping("/entries/{syncId}/move/commands/{commandId}")
     public ResponseEntity<String> move(@PathVariable Long groupId,@PathVariable UUID syncId,@PathVariable UUID commandId,@RequestBody Move request,Authentication auth) {
         return response(moves.move(groupId,syncId,commandId,request,actor(auth)));
