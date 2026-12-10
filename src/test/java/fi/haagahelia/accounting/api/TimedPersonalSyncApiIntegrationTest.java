@@ -254,4 +254,38 @@ class TimedPersonalSyncApiIntegrationTest extends AbstractGroupApiIntegrationTes
         String text=operations(false).toString(); assertTrue(text.contains("Public title")); assertTrue(text.contains("New public note")); assertFalse(text.contains("Secret gap title"));
     }
 
+    @Test void ownerCanMoveOwnEntryToPrivateAccountAndOnlyActiveGroupViewChanges() throws Exception {
+        UUID id = UUID.randomUUID();
+        send(owner, post("/api/sync/timed/entries/" + UUID.randomUUID()),
+            timed(create(id, "Shared expense"), CREATED, CREATED)).andExpect(status().isCreated());
+        assertEquals(1, operations(false).path("totalElements").longValue());
+
+        var move = new SyncUpdateEntryRequest(id, 0L, "Shared expense", EntryType.EXPENSE, BigDecimal.TEN,
+            EDITABLE_DATE, "", other.getSyncId(), category.getSyncId());
+        send(owner, put("/api/sync/timed/entries/" + UUID.randomUUID()), timed(move, null, CREATED.plusSeconds(60)))
+            .andExpect(status().isOk());
+
+        assertEquals(0, operations(false).path("totalElements").longValue());
+        assertFalse(financialHistory(member).andExpect(status().isOk()).andReturn().getResponse()
+            .getContentAsString().contains(other.getSyncId().toString()));
+        var moved = entryRepository.findBySyncId(id).orElseThrow();
+        assertEquals(other.getAccount_id(), moved.getAccount().getAccount_id());
+        assertEquals(owner.getId(), moved.getCreatedBy().getId());
+    }
+
+    @Test void movingAfterAccessClosesKeepsDisclosedCard() throws Exception {
+        UUID id = UUID.randomUUID();
+        send(owner, post("/api/sync/timed/entries/" + UUID.randomUUID()),
+            timed(create(id, "Retained expense"), CREATED, CREATED)).andExpect(status().isCreated());
+        close();
+
+        var move = new SyncUpdateEntryRequest(id, 0L, "Private title", EntryType.EXPENSE, BigDecimal.TEN,
+            EDITABLE_DATE, "", other.getSyncId(), category.getSyncId());
+        send(owner, put("/api/sync/timed/entries/" + UUID.randomUUID()), timed(move, null, END.plusSeconds(60)))
+            .andExpect(status().isOk());
+
+        var rows = operations(false);
+        assertEquals(1, rows.path("totalElements").longValue());
+        assertEquals("Retained expense", rows.path("content").get(0).path("data").path("title").asString());
+    }
 }
