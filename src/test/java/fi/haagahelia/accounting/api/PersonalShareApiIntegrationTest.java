@@ -45,7 +45,10 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
             .with(user(member.getUsername()))).andExpect(status().isOk()));
     }
     private Entry expense(String title) {
-        Entry entry=new Entry(title,EntryType.EXPENSE,BigDecimal.TEN,LocalDateTime.of(1999,1,1,10,0),"Original note",category,account,owner);
+        return expense(title, LocalDateTime.now(java.time.Clock.systemUTC()));
+    }
+    private Entry expense(String title, LocalDateTime date) {
+        Entry entry=new Entry(title,EntryType.EXPENSE,BigDecimal.TEN,date,"Original note",category,account,owner);
         entry.recordCreation(owner); return entryRepository.saveAndFlush(entry);
     }
     @BeforeEach void fixture() {
@@ -134,10 +137,12 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
             .andExpect(status().isForbidden());
     }
 
-    @Test void defaultDisclosesActualNewCreationsRatherThanEditableDate() throws Exception {
-        expense("Before access"); long id=open(false).path("id").longValue(); expense("Created during access, backdated");
+    @Test void firstDisclosureRequiresBothDatesInsideAccess() throws Exception {
+        expense("Before access"); long id=open(false).path("id").longValue();
+        expense("Backdated", LocalDateTime.of(1999,1,1,10,0));
+        expense("Inside access");
         JsonNode rows=operations(id,false); assertEquals(1,rows.path("totalElements").longValue());
-        assertEquals("Created during access, backdated",rows.path("content").get(0).path("data").path("title").asString());
+        assertEquals("Inside access",rows.path("content").get(0).path("data").path("title").asString());
         mockMvc.perform(get("/api/groups/"+group.getId()+"/accounts/"+account.getAccount_id()+"/entries").with(user(member.getUsername())))
             .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
     }

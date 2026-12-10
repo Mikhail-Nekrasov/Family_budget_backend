@@ -107,7 +107,7 @@ class PostgresCrossBudgetTransactionTest {
     }
     @Test void competingMovesDoNotDuplicateEntryOrReverseSourceTwice() throws Exception {
         UUID id=UUID.randomUUID(); entries.create(groupId,share,UUID.randomUUID(),new fi.haagahelia.accounting.api.dto.SharedEntryDtos.Write(
-            id,null,"Entry",EntryType.EXPENSE,BigDecimal.TEN,DATE,"",null,key),member);
+            id,null,"Entry",EntryType.EXPENSE,BigDecimal.TEN,LocalDateTime.now(java.time.Clock.systemUTC()),"",null,key),member);
         var result=together(()->move(id,communal),()->move(id,other)); assertTrue(result.contains(200)); assertTrue(result.contains(409));
         assertEquals(0,balance(personal).compareTo(new BigDecimal("100"))); assertEquals(0,new BigDecimal("190").compareTo(balance(communal).add(balance(other))));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM entry WHERE sync_id=?",Integer.class,id));

@@ -33,12 +33,12 @@ class PostgresCrossBudgetMigrationTest {
                 Long second=jdbc.queryForObject("INSERT INTO account(name,amount,user_id,version) VALUES ('Second',100,?,0) RETURNING account_id",Long.class,user);
                 jdbc.update("INSERT INTO transfer(from_account_id,to_account_id,amount,target_amount,source_currency_code,target_currency_code,date_time,version) VALUES (?,?,10,10,'EUR','EUR',LOCALTIMESTAMP,0)",account,second);
                 var origins=jdbc.queryForList("SELECT * FROM personal_event_origin ORDER BY entity_type,sync_id");
-                var events=jdbc.queryForList("SELECT * FROM personal_event ORDER BY id");
+                var events=jdbc.queryForList("SELECT id,entity_type,sync_id,kind,occurred_at,received_at,actor_id,before_state,after_state FROM personal_event ORDER BY id");
                 var receipts=jdbc.queryForList("SELECT * FROM sync_command");
                 var payloads=jdbc.queryForList("SELECT * FROM sync_personal_entity ORDER BY entity_type,sync_id");
                 Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load().migrate();
                 assertEquals(origins,jdbc.queryForList("SELECT * FROM personal_event_origin ORDER BY entity_type,sync_id"));
-                assertEquals(events,jdbc.queryForList("SELECT * FROM personal_event ORDER BY id"));
+                assertEquals(events,jdbc.queryForList("SELECT id,entity_type,sync_id,kind,occurred_at,received_at,actor_id,before_state,after_state FROM personal_event ORDER BY id"));
                 assertEquals(receipts,jdbc.queryForList("SELECT * FROM sync_command"));
                 assertEquals(payloads,jdbc.queryForList("SELECT * FROM sync_personal_entity ORDER BY entity_type,sync_id"));
             } finally { connection.setSchema("public"); connection.createStatement().execute("DROP SCHEMA "+schema+" CASCADE"); }

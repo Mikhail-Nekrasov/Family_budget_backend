@@ -34,12 +34,12 @@ class PostgresSharedEntryMigrationTest {
                 jdbc.update("INSERT INTO sync_tombstone(user_id,entity_type,sync_id,restore_snapshot) VALUES (?,'ENTRY',?,CAST(? AS JSONB))",user,oldDeleted,"{\"version\":3,\"type\":\"EXPENSE\"}");
                 var oldTombstone=jdbc.queryForMap("SELECT * FROM sync_tombstone WHERE sync_id=?",oldDeleted);
                 var origins=jdbc.queryForList("SELECT * FROM personal_event_origin");
-                var events=jdbc.queryForList("SELECT * FROM personal_event");
+                var events=jdbc.queryForList("SELECT id,entity_type,sync_id,kind,occurred_at,received_at,actor_id,before_state,after_state FROM personal_event");
                 var receipts=jdbc.queryForList("SELECT * FROM sync_command");
                 var payloads=jdbc.queryForList("SELECT * FROM sync_personal_entity ORDER BY entity_type,sync_id");
                 Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load().migrate();
                 assertEquals(origins,jdbc.queryForList("SELECT * FROM personal_event_origin"));
-                assertEquals(events,jdbc.queryForList("SELECT * FROM personal_event"));
+                assertEquals(events,jdbc.queryForList("SELECT id,entity_type,sync_id,kind,occurred_at,received_at,actor_id,before_state,after_state FROM personal_event"));
                 assertEquals(receipts,jdbc.queryForList("SELECT * FROM sync_command"));
                 assertEquals(payloads,jdbc.queryForList("SELECT * FROM sync_personal_entity ORDER BY entity_type,sync_id"));
                 assertEquals(oldTombstone,jdbc.queryForMap("SELECT * FROM sync_tombstone WHERE sync_id=?",oldDeleted));

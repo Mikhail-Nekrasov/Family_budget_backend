@@ -36,14 +36,14 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     private Category groupCategory;
     private User member;
     private long share;
-    private static final LocalDateTime DATE=LocalDateTime.of(2026,1,1,10,0);
+    private LocalDateTime date;
     private String root() { return "/api/groups/"+group.getId()+"/cross-budget"; }
     private ResultActions send(User actor,MockHttpServletRequestBuilder request,Object body) throws Exception {
         return mockMvc.perform(request.with(user(actor.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
     }
     private JsonNode tree(ResultActions result) throws Exception { return json.readTree(result.andReturn().getResponse().getContentAsString()); }
     private TransferWrite transfer(UUID id,Long version,Account from,Account to,String amount,String target) {
-        return new TransferWrite(id,version,from.getAccount_id(),to.getAccount_id(),amount==null?null:new BigDecimal(amount),target==null?null:new BigDecimal(target),DATE,"Transfer note");
+        return new TransferWrite(id,version,from.getAccount_id(),to.getAccount_id(),amount==null?null:new BigDecimal(amount),target==null?null:new BigDecimal(target),date,"Transfer note");
     }
     private ResultActions create(User actor,UUID command,TransferWrite request) throws Exception { return send(actor,post(root()+"/transfers/commands/"+command),request); }
     private ResultActions edit(User actor,UUID id,TransferWrite request) throws Exception { return send(actor,put(root()+"/transfers/"+id+"/commands/"+UUID.randomUUID()),request); }
@@ -53,7 +53,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     private Entry expense(EntryType type) {
         Category chosen=type==EntryType.EXPENSE?category:categoryRepository.saveAndFlush(Category.fromTemplate("Income",EntryType.INCOME,owner,
             categoryRepository.findGroupCategories(group.getId()).stream().filter(c->c.getType()==EntryType.INCOME).findFirst().orElseThrow().getDefaultKey()));
-        Entry entry=new Entry("Entry",type,BigDecimal.TEN,DATE,"Entry note",chosen,personal,owner); entry.recordCreation(owner); entry.setLastEditedBy(owner);
+        Entry entry=new Entry("Entry",type,BigDecimal.TEN,date,"Entry note",chosen,personal,owner); entry.recordCreation(owner); entry.setLastEditedBy(owner);
         personal.setAmount(personal.getAmount().add(type==EntryType.INCOME?BigDecimal.TEN:BigDecimal.TEN.negate()));
         return entryRepository.saveAndFlush(entry);
     }
@@ -68,6 +68,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         groupCategory=categoryRepository.findGroupCategories(group.getId()).stream().filter(c->c.getType()==EntryType.EXPENSE).findFirst().orElseThrow();
         category=categoryRepository.saveAndFlush(Category.fromTemplate("Owner default rename",EntryType.EXPENSE,owner,groupCategory.getDefaultKey()));
         share=json.readTree(shares.open(group.getId(),personal.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner).responseBody()).path("id").longValue();
+        date = LocalDateTime.now(Clock.systemUTC()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
     @Test void personalToGroupTransferIsAtomicAndIdempotent() throws Exception {
         UUID id=UUID.randomUUID(),command=UUID.randomUUID(); TransferWrite request=transfer(id,null,personal,communal,"10",null);
@@ -164,6 +165,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     @Test void closedOtherGroupSnapshotIsNotRewrittenByMove() throws Exception {
         BudgetGroup second=groupRepository.findById(groups.createGroup("Retained",owner).id()).orElseThrow();
         long secondShare=json.readTree(shares.open(second.getId(),personal.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner).responseBody()).path("id").longValue();
+        date = LocalDateTime.now(Clock.systemUTC()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         Entry entry=expense(EntryType.EXPENSE); shares.close(second.getId(),secondShare,UUID.randomUUID(),owner);
         move(owner,entry.getSyncId(),UUID.randomUUID(),0,communal,groupCategory.getCategory_id(),null).andExpect(status().isOk());
         assertFalse(shares.entryProjection(second.getId(),secondShare,entry.getSyncId(),owner).deleted());
@@ -214,14 +216,14 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     @Test void existingDisclosedPrivateTransferCanUseScopedWriteApi() throws Exception {
         Account other=accountRepository.saveAndFlush(new Account("Other owned",new BigDecimal("100"),"",owner));
         shares.open(group.getId(),other.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner);
-        Transfer legacy=new Transfer(personal,other,BigDecimal.TEN,"Transfer note"); legacy.setDateTime(DATE); legacy.recordCreation(owner);
+        Transfer legacy=new Transfer(personal,other,BigDecimal.TEN,"Transfer note"); legacy.setDateTime(date); legacy.recordCreation(owner);
         personal.setAmount(new BigDecimal("90")); other.setAmount(new BigDecimal("110")); transferRepository.saveAndFlush(legacy);
         edit(owner,legacy.getSyncId(),transfer(legacy.getSyncId(),0L,personal,other,"20",null)).andExpect(status().isOk());
         balance(personal,"80"); balance(other,"120");
         assertNotNull(transferRepository.findBySyncId(legacy.getSyncId()).orElseThrow().getBridgeGroup());
     }
     @Test void groupOriginEntryRetainsOriginalCreationInstantWhenMoved() throws Exception {
-        Entry groupEntry=Entry.forGroup("Group origin",EntryType.EXPENSE,BigDecimal.TEN,DATE,"Note",groupCategory,communal,group); groupEntry.recordCreation(owner);
+        Entry groupEntry=Entry.forGroup("Group origin",EntryType.EXPENSE,BigDecimal.TEN,date,"Note",groupCategory,communal,group); groupEntry.recordCreation(owner);
         communal.setAmount(new BigDecimal("90")); entryRepository.saveAndFlush(groupEntry);
         Instant origin=jdbc.queryForObject("SELECT created_at FROM personal_event_origin WHERE entity_type='ENTRY' AND sync_id=?",java.sql.Timestamp.class,groupEntry.getSyncId()).toInstant();
         move(owner,groupEntry.getSyncId(),UUID.randomUUID(),0,personal,null,groupCategory.getDefaultKey()).andExpect(status().isOk());
@@ -260,4 +262,37 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         send(owner,put("/api/groups/"+group.getId()+"/owned-accounts/"+communal.getAccount_id()+"/commands/"+UUID.randomUUID()),request).andExpect(status().isConflict());
     }
 
+
+    @Test void moveWithEditUsesEarlierAccessPeriodAndSavesChangesAtomically() throws Exception {
+        Account target = accountRepository.saveAndFlush(new Account("Target", new BigDecimal("100"), "", member));
+        var opened = json.readTree(shares.open(group.getId(), target.getAccount_id(), UUID.randomUUID(),
+            new Open(null, false, false), member).responseBody());
+        long targetShare = opened.path("id").longValue();
+        Instant earlier = Instant.now().minusSeconds(86_400);
+        jdbc.update("UPDATE personal_share_period SET opened_at=? WHERE share_id=?", java.sql.Timestamp.from(earlier), targetShare);
+        shares.close(group.getId(), targetShare, UUID.randomUUID(), member);
+        long version = shares.list(group.getId(), member).stream().filter(item -> item.id() == targetShare).findFirst().orElseThrow().version();
+        shares.open(group.getId(), target.getAccount_id(), UUID.randomUUID(), new Open(version, false, false), member);
+        permissions.setPermissions(group.getId(), target.getAccount_id(), owner.getId(), true, false, member);
+        personal = accountRepository.findById(personal.getAccount_id()).orElseThrow();
+        Entry entry = expense(EntryType.EXPENSE);
+        Instant operation = earlier.plusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var date = LocalDateTime.ofInstant(operation, ZoneOffset.ofHours(2));
+        String endpoint = root() + "/entries/" + entry.getSyncId();
+        mockMvc.perform(get(endpoint + "/move-targets").param("dateTime", operation.toString()).with(user(owner.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$").value(org.hamcrest.Matchers.hasItem(target.getSyncId().toString())));
+        UUID command = UUID.randomUUID();
+        String movePath = endpoint + "/move/commands/" + command;
+        var rejected = new Move(0L, target.getAccount_id(), null, groupCategory.getDefaultKey(),
+            new MoveEdit("Updated", new BigDecimal("17"), date.minusDays(2), "", 120));
+        send(owner, post(movePath), rejected).andExpect(status().isConflict());
+        balance(personal,"90"); balance(target,"100");
+        var accepted = new Move(0L, target.getAccount_id(), null, groupCategory.getDefaultKey(),
+            new MoveEdit("Updated", new BigDecimal("17"), date, "", 120));
+        send(owner, post(movePath), accepted).andExpect(status().isOk());
+        send(owner, post(movePath), accepted).andExpect(status().isOk());
+        balance(personal,"100"); balance(target,"83");
+        assertEquals("Updated", shares.entryProjection(group.getId(), targetShare, entry.getSyncId(), member).data().path("title").asString());
+        assertEquals(date, entryRepository.findBySyncId(entry.getSyncId()).orElseThrow().getDateTime());
+    }
 }

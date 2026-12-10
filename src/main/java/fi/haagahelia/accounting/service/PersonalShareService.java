@@ -86,6 +86,7 @@ public class PersonalShareService {
         subscription.requireWritable(group);
         Account account=accounts.findById(accountId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Account not found"));
         if (account.getUser()==null || !account.getUser().getId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN,"Only the personal account owner can share it");
+        if (account.getArchivedAt() != null) fail(HttpStatus.CONFLICT, "An archived account cannot be shared");
         return commands.execute(actor.getId(),commandId,"GROUP_OPEN_PERSONAL_SHARE",new OpenCommand(groupId,accountId,request),200,() -> {
             var ids=jdbc.queryForList("SELECT id FROM personal_share WHERE group_id=? AND account_sync_id=?",Long.class,groupId,account.getSyncId());
             Share before=ids.isEmpty() ? null : share(groupId,ids.get(0));

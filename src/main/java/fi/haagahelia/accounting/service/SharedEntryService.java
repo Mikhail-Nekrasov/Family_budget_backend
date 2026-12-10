@@ -2,6 +2,7 @@ package fi.haagahelia.accounting.service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
@@ -117,7 +118,7 @@ public class SharedEntryService {
         return category(new Scope(group,account),shareId,id,key,type,actor);
     }
 
-    private void validate(Write request,Account account,boolean create) {
+    void validate(Write request,Account account,boolean create) {
         if(create && (request.syncId()==null || request.expectedVersion()!=null)) fail(HttpStatus.BAD_REQUEST,"New sync ID and no expected version are required");
         if(request.title()==null || request.title().isBlank() || request.title().length()>255
                 || request.description()!=null && request.description().length()>255 || request.type()==null || request.dateTime()==null) fail(HttpStatus.BAD_REQUEST,"Invalid entry fields");
@@ -161,7 +162,17 @@ public class SharedEntryService {
             Category category=category(scope,shareId,request.categoryId(),request.defaultKey(),request.type(),actor);
             Entry entry=new Entry(request.title().strip(),request.type(),request.amount(),request.dateTime(),request.description(),category,scope.account(),scope.account().getUser());
             entry.assignSyncId(request.syncId()); entry.recordCreation(actor); entry.setLastEditedBy(actor);
+            int offset = request.offsetMinutes() == null ? 0 : request.offsetMinutes();
+            if (offset < -18 * 60 || offset > 18 * 60) fail(HttpStatus.BAD_REQUEST, "Invalid transaction time zone offset");
+            var instant = request.dateTime().atOffset(ZoneOffset.ofTotalSeconds(offset * 60));
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT personal_share_covers_instant(?, ?)",
+                    Boolean.class, shareId, instant))) {
+                fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");
+            }
+            String previous = jdbc.queryForObject("SELECT current_setting('app.operation_instant', TRUE)", String.class);
+            jdbc.queryForObject("SELECT set_config('app.operation_instant', ?, true)", String.class, instant.toString());
             adjust(scope.account(),signed(entry.getType(),entry.getAmount())); entries.saveAndFlush(entry);
+            jdbc.queryForObject("SELECT set_config('app.operation_instant', ?, true)", String.class, previous == null ? "" : previous);
             Operation after=shares.entryProjection(groupId,shareId,entry.getSyncId(),actor); audit(scope,actor,"SHARED_ENTRY_CREATE",entry,null,after);
             return after;
         });

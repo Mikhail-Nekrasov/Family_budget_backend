@@ -265,7 +265,7 @@ public class GroupService {
                 membership.getUser().getUsername(),
                 ownerId.equals(membership.getUser().getId()),
                 membership.getRole(),
-                membership.getJoinedAt()
+                membership.getJoinedAt().toInstant(java.time.ZoneOffset.UTC)
             ))
             .toList();
     }

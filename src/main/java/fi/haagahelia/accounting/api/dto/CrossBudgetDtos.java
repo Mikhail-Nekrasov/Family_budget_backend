@@ -14,6 +14,11 @@ public final class CrossBudgetDtos {
     public record Leg(Long accountId,UUID accountSyncId,String name,String currencyCode,BigDecimal amount,boolean active,boolean deleted,Direction direction) {}
     public record TransferView(UUID syncId,Long version,Long createdByUserId,Instant recordedAt,
         LocalDateTime dateTime,String description,List<Leg> legs,boolean deleted) {}
-    public record Move(Long expectedVersion,Long targetAccountId,Long categoryId,String defaultKey) {}
+    public record MoveEdit(String title, BigDecimal amount, LocalDateTime dateTime, String description, Integer offsetMinutes) {}
+    public record Move(Long expectedVersion, Long targetAccountId, Long categoryId, String defaultKey, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) MoveEdit edit) {
+        public Move(Long expectedVersion, Long targetAccountId, Long categoryId, String defaultKey) {
+            this(expectedVersion, targetAccountId, categoryId, defaultKey, null);
+        }
+    }
     public record Moved(UUID syncId,Long version,String destination) {}
 }

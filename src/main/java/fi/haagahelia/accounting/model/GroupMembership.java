@@ -71,6 +71,6 @@ public class GroupMembership {
     public GroupMembership(BudgetGroup group, User user) {
         this.group = group;
         this.user = user;
-        this.joinedAt = LocalDateTime.now();
+        this.joinedAt = LocalDateTime.now(java.time.Clock.systemUTC());
     }
 }

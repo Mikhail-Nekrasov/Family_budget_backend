@@ -1,6 +1,6 @@
 package fi.haagahelia.accounting.api.dto;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 import fi.haagahelia.accounting.model.GroupMemberRole;
 
@@ -9,6 +9,6 @@ public record GroupMemberResponse(
     String username,
     boolean owner,
     GroupMemberRole role,
-    LocalDateTime joinedAt
+    Instant joinedAt
 ) {
 }

@@ -35,7 +35,7 @@ class TimedPersonalSyncApiIntegrationTest extends AbstractGroupApiIntegrationTes
     private static final Instant START=Instant.parse("2026-01-01T12:00:00Z");
     private static final Instant END=START.plusSeconds(3600);
     private static final Instant CREATED=START.plusSeconds(600);
-    private static final LocalDateTime EDITABLE_DATE=LocalDateTime.of(2001,1,1,0,0);
+    private static final LocalDateTime EDITABLE_DATE=LocalDateTime.ofInstant(CREATED,ZoneOffset.UTC);
     private ResultActions send(User actor, MockHttpServletRequestBuilder request, Object body) throws Exception {
         return mockMvc.perform(request.with(user(actor.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
     }

@@ -46,6 +46,7 @@ class PostgresSharedEntryTransactionTest {
     private Long accountId;
     private Long shareId;
     private String key;
+    private LocalDateTime date;
     private User user(String name) { User user=new User(); user.setUsername(name); user.setPassword("unused"); user.setRoles(Set.of()); return users.saveAndFlush(user); }
     @BeforeEach void fixture() {
         transactions.executeWithoutResult(status->{
@@ -56,9 +57,10 @@ class PostgresSharedEntryTransactionTest {
             shareId=json.readTree(shares.open(groupId,accountId,UUID.randomUUID(),new Open(null,false,false),owner).responseBody()).path("id").longValue();
             key=categories.findGroupCategories(groupId).stream().filter(c->c.getType()==EntryType.EXPENSE).findFirst().orElseThrow().getDefaultKey();
             permissions.setPermissions(groupId,accountId,member.getId(),true,false,owner);
+            date = LocalDateTime.now(java.time.Clock.systemUTC());
         });
     }
-    private Write expense(UUID id,Long version,String amount) { return new Write(id,version,"Expense",EntryType.EXPENSE,new BigDecimal(amount),LocalDateTime.of(2026,1,1,0,0),"",null,key); }
+    private Write expense(UUID id,Long version,String amount) { return new Write(id,version,"Expense",EntryType.EXPENSE,new BigDecimal(amount),date,"",null,key); }
     private BigDecimal balance() { return jdbc.queryForObject("SELECT amount FROM account WHERE account_id=?",BigDecimal.class,accountId); }
     private long journalCount() { return jdbc.queryForObject("SELECT count(*) FROM group_audit_event WHERE group_id=? AND financial",Long.class,groupId); }
     private <T> List<T> together(Callable<T> first,Callable<T> second) throws Exception {

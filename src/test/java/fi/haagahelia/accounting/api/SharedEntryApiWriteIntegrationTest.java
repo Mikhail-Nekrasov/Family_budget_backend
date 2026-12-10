@@ -37,14 +37,14 @@ class SharedEntryApiWriteIntegrationTest extends AbstractGroupApiIntegrationTest
     private long share;
     private String expenseKey;
     private String incomeKey;
-    private static final LocalDateTime DATE=LocalDateTime.of(2026,1,1,10,0);
+    private LocalDateTime date;
     private String root() { return "/api/groups/"+group.getId()+"/shared-accounts/"+share; }
     private ResultActions send(User actor,MockHttpServletRequestBuilder request,Object body) throws Exception {
         return mockMvc.perform(request.with(user(actor.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
     }
     private JsonNode tree(ResultActions result) throws Exception { return json.readTree(result.andReturn().getResponse().getContentAsString()); }
     private Write write(UUID id,Long version,String title,EntryType type,String note) {
-        return new Write(id,version,title,type,BigDecimal.TEN,DATE,note,null,type==EntryType.EXPENSE?expenseKey:incomeKey);
+        return new Write(id,version,title,type,BigDecimal.TEN,date,note,null,type==EntryType.EXPENSE?expenseKey:incomeKey);
     }
     private ResultActions create(User actor,UUID command,Write request) throws Exception { return send(actor,post(root()+"/entries/commands/"+command),request); }
     private ResultActions edit(User actor,UUID id,Write request) throws Exception { return send(actor,put(root()+"/entries/"+id+"/commands/"+UUID.randomUUID()),request); }
@@ -53,7 +53,7 @@ class SharedEntryApiWriteIntegrationTest extends AbstractGroupApiIntegrationTest
     private BigDecimal balance() { return accountRepository.findById(account.getAccount_id()).orElseThrow().getAmount(); }
     private JsonNode projection(UUID id) { return json.valueToTree(shares.entryProjection(group.getId(),share,id,member)); }
     private Entry ownerEntry(String title,Category category) {
-        Entry entry=new Entry(title,EntryType.EXPENSE,BigDecimal.TEN,DATE,"Owner note",category,account,owner); entry.recordCreation(owner); entry.setLastEditedBy(owner);
+        Entry entry=new Entry(title,EntryType.EXPENSE,BigDecimal.TEN,date,"Owner note",category,account,owner); entry.recordCreation(owner); entry.setLastEditedBy(owner);
         account.setAmount(account.getAmount().subtract(BigDecimal.TEN)); return entryRepository.saveAndFlush(entry);
     }
     @BeforeEach void fixture() {
@@ -65,6 +65,7 @@ class SharedEntryApiWriteIntegrationTest extends AbstractGroupApiIntegrationTest
         expenseKey=categoryRepository.findGroupCategories(group.getId()).stream().filter(c->c.getType()==EntryType.EXPENSE).findFirst().orElseThrow().getDefaultKey();
         incomeKey=categoryRepository.findGroupCategories(group.getId()).stream().filter(c->c.getType()==EntryType.INCOME).findFirst().orElseThrow().getDefaultKey();
         share=json.readTree(shares.open(group.getId(),account.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner).responseBody()).path("id").longValue();
+        date = LocalDateTime.now(java.time.Clock.systemUTC());
     }
     @ParameterizedTest @EnumSource(EntryType.class)
     void participantCreatesEditsAndDeletesOwnEntriesWithoutBecomingAccountOwner(EntryType type) throws Exception {
@@ -93,20 +94,20 @@ class SharedEntryApiWriteIntegrationTest extends AbstractGroupApiIntegrationTest
         grant(member,true,false);
         String picker=mockMvc.perform(get(root()+"/entry-categories").with(user(member.getUsername()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertFalse(picker.contains("Secret owner category"));
-        Write guessed=new Write(UUID.randomUUID(),null,"Guess",EntryType.EXPENSE,BigDecimal.TEN,DATE,"",secret.getCategory_id(),null);
+        Write guessed=new Write(UUID.randomUUID(),null,"Guess",EntryType.EXPENSE,BigDecimal.TEN,date,"",secret.getCategory_id(),null);
         create(member,UUID.randomUUID(),guessed).andExpect(status().isForbidden());
         String ownerPicker=mockMvc.perform(get(root()+"/entry-categories").with(user(owner.getUsername()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertTrue(ownerPicker.contains("Secret owner category"));
     }
     @Test void disclosedCustomCategoryCanBeUsedOnlyForThisSharedAccount() throws Exception {
         ownerEntry("Public custom category",secret); grant(member,true,false);
-        Write request=new Write(UUID.randomUUID(),null,"Using custom",EntryType.EXPENSE,BigDecimal.TEN,DATE,"",secret.getCategory_id(),null);
+        Write request=new Write(UUID.randomUUID(),null,"Using custom",EntryType.EXPENSE,BigDecimal.TEN,date,"",secret.getCategory_id(),null);
         create(member,UUID.randomUUID(),request).andExpect(status().isCreated());
         Account second=accountRepository.saveAndFlush(new Account("Another shared account",BigDecimal.ZERO,"",owner));
         long secondShare=json.readTree(shares.open(group.getId(),second.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner).responseBody()).path("id").longValue();
         permissions.setPermissions(group.getId(),second.getAccount_id(),member.getId(),true,false,owner);
         send(member,post("/api/groups/"+group.getId()+"/shared-accounts/"+secondShare+"/entries/commands/"+UUID.randomUUID()),
-            new Write(UUID.randomUUID(),null,"Not disclosed here",EntryType.EXPENSE,BigDecimal.TEN,DATE,"",secret.getCategory_id(),null)).andExpect(status().isForbidden());
+            new Write(UUID.randomUUID(),null,"Not disclosed here",EntryType.EXPENSE,BigDecimal.TEN,date,"",secret.getCategory_id(),null)).andExpect(status().isForbidden());
     }
     @Test void hiddenHistoricalEntryCannotBeEditedEvenWithOtherOperationsPermission() throws Exception {
         shares.close(group.getId(),share,UUID.randomUUID(),owner); account=accountRepository.findById(account.getAccount_id()).orElseThrow();

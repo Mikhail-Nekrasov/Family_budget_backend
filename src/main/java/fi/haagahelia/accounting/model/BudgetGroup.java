@@ -93,7 +93,7 @@ public class BudgetGroup {
     public BudgetGroup(String name, User owner) {
         this.name = name;
         this.owner = owner;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = LocalDateTime.now(java.time.Clock.systemUTC());
     }
 
     public void setName(String name) {

@@ -46,6 +46,12 @@ public class CrossBudgetRestController {
     public ResponseEntity<String> delete(@PathVariable Long groupId,@PathVariable UUID syncId,@PathVariable UUID commandId,@RequestBody DeleteWrite request,Authentication auth) {
         return response(transfers.delete(groupId,syncId,commandId,request,actor(auth)));
     }
+    @GetMapping("/entries/{syncId}/move-targets")
+    public java.util.List<UUID> moveTargets(@PathVariable Long groupId, @PathVariable UUID syncId,
+            @RequestParam java.time.Instant dateTime, Authentication auth) {
+        return moves.targets(groupId, syncId, dateTime, actor(auth));
+    }
+
     @PostMapping("/entries/{syncId}/move/commands/{commandId}")
     public ResponseEntity<String> move(@PathVariable Long groupId,@PathVariable UUID syncId,@PathVariable UUID commandId,@RequestBody Move request,Authentication auth) {
         return response(moves.move(groupId,syncId,commandId,request,actor(auth)));
