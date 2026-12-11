@@ -17,7 +17,7 @@ public final class PersonalShareDtos {
     public record AccountDisplay(boolean hidden, Instant archivedAt) {}
     public record SaveAccountDisplay(Boolean hidden, Boolean archived, Boolean importLocal) {}
     public record Share(Long id, Long version, Long accountId, UUID accountSyncId, Long ownerId, String ownerUsername,
-        String name, String currencyCode, String iconKey, String color, boolean active, boolean balanceVisible, BigDecimal balance, boolean showBalance,
+        String name, String currencyCode, String iconKey, String color, boolean active, boolean accessGranted, boolean balanceVisible, BigDecimal balance, boolean showBalance,
         Instant openedAt, Instant closedAt, boolean revealedAllInCurrentPeriod, boolean previouslyRevealedAll, AccountDisplay display) {}
     public record Operation(String entityType, UUID syncId, Long sourceVersion, Long revision, boolean deleted, JsonNode data) {}
     public record ShareAudit(Long id, UUID accountSyncId, String name, boolean active, Instant openedAt, Instant closedAt, boolean revealedAll) {}

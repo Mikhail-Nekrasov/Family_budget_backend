@@ -51,6 +51,7 @@ public class PersonalShareService {
     }
     private static final String READ="""
         SELECT s.*,p.opened_at,p.closed_at,p.revealed_all,
+          EXISTS(SELECT 1 FROM group_account_access g WHERE g.group_id=s.group_id AND g.account_id=s.source_account_id) AS access_granted,
           EXISTS(SELECT 1 FROM personal_share_period z WHERE z.share_id=s.id AND z.revealed_all) AS previously_revealed,
           (s.active AND (s.show_balance OR s.owner_id=?) AND a.account_id IS NOT NULL AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id)) AS visible,
           CASE WHEN s.active AND (s.show_balance OR s.owner_id=?) AND EXISTS(SELECT 1 FROM group_membership m WHERE m.group_id=s.group_id AND m.user_id=s.owner_id) THEN a.amount ELSE NULL END AS visible_balance,
@@ -66,7 +67,7 @@ public class PersonalShareService {
         return jdbc.query(READ+" WHERE s.group_id=?"+(shareId==null ? "" : " AND s.id=?")+" ORDER BY s.id",
             (rs,index) -> new Share(rs.getLong("id"),rs.getLong("version"),rs.getObject("source_account_id") == null ? rs.getLong("original_account_id") : rs.getLong("source_account_id"),
                 rs.getObject("account_sync_id",UUID.class),rs.getLong("owner_id"),rs.getString("owner_username"),
-                rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getString("display_color"),rs.getBoolean("active"),
+                rs.getString("display_name"),rs.getString("currency_code"),rs.getString("display_icon"),rs.getString("display_color"),rs.getBoolean("active"), rs.getBoolean("access_granted"),
                 rs.getBoolean("visible"),rs.getBigDecimal("visible_balance"),rs.getBoolean("show_balance"),instant(rs,"opened_at"),instant(rs,"closed_at"),
                 rs.getBoolean("revealed_all"),rs.getBoolean("previously_revealed"),
                 rs.getObject("viewer_hidden") == null ? null

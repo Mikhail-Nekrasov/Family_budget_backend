@@ -106,11 +106,11 @@ public class CrossBudgetEntryMoveService {
         access.write(groupId, from, entry.getCreatedBy(), actor, false);
         visibleSource(groupId, entry, actor);
         var ids = jdbc.queryForList("""
-            SELECT account_id FROM account WHERE archived_at IS NULL AND currency_code = ? AND account_id <> ?
+            SELECT account_id FROM account WHERE archived_at IS NULL AND account_id <> ?
             AND (group_id = ? OR account_id IN (
                 SELECT source_account_id FROM personal_share WHERE group_id = ? AND active
             ))
-            """, Long.class, from.getCurrencyCode(), from.getAccount_id(), groupId, groupId);
+            """, Long.class, from.getAccount_id(), groupId, groupId);
         List<MoveTarget> result = new ArrayList<>();
         for (Long id : ids) {
             Account target = access.account(id);
@@ -138,7 +138,6 @@ public class CrossBudgetEntryMoveService {
             if(request.expectedVersion()==null || request.expectedVersion()<0) fail(HttpStatus.BAD_REQUEST,"Expected version is required");
             if(!request.expectedVersion().equals(entry.getVersion())) throw new GroupVersionConflictException(before);
             if(from.getAccount_id().equals(to.getAccount_id())) fail(HttpStatus.BAD_REQUEST,"Choose a different target account");
-            if(!from.getCurrencyCode().equals(to.getCurrencyCode())) fail(HttpStatus.BAD_REQUEST,"Entry moves require the same currency");
             MoveEdit edit = request.edit();
             boolean strictMove = edit != null || (entry.getCreatedBy() == null || !actor.getId().equals(entry.getCreatedBy().getId()));
             if (strictMove && (!availableInGroup(groupId, from) || !availableInGroup(groupId, to)))
@@ -154,6 +153,8 @@ public class CrossBudgetEntryMoveService {
             } else if (strictMove && !acceptsDate(groupId, to, entry.getDateTime().toInstant(ZoneOffset.UTC))) {
                 fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");
             }
+            if (edit == null && entry.getAmount().stripTrailingZeros().scale() > AmountPrecision.fractionDigits(to))
+                fail(HttpStatus.BAD_REQUEST, AmountPrecision.validationMessage(AmountPrecision.fractionDigits(to)));
             Category selected=targetCategory(group,to,request,entry.getType(),actor);
             String previous=jdbc.queryForObject("SELECT current_setting('app.personal_actor',TRUE)",String.class);
             jdbc.queryForObject("SELECT set_config('app.personal_actor',?,true)",String.class,actor.getId().toString());

@@ -141,7 +141,7 @@ public class GroupLifecycleService {
                         account_name = account.name, currency_code = account.currency_code, icon_key = account.icon_key
                     FROM group_account_access grant_row JOIN account ON account.account_id = grant_row.account_id
                     WHERE grant_row.group_id = ? AND share.group_id = grant_row.group_id
-                        AND share.source_account_id = account.account_id AND NOT share.active
+                        AND share.source_account_id = account.account_id AND account.archived_at IS NULL AND NOT share.active
                         AND EXISTS (SELECT 1 FROM group_membership membership
                             WHERE membership.group_id = share.group_id AND membership.user_id = share.owner_id)
                     RETURNING share.id

@@ -288,4 +288,42 @@ class TimedPersonalSyncApiIntegrationTest extends AbstractGroupApiIntegrationTes
         assertEquals(1, rows.path("totalElements").longValue());
         assertEquals("Retained expense", rows.path("content").get(0).path("data").path("title").asString());
     }
+    @Test void accountOwnerCanMoveAnEntryAuthoredByAnotherMember() throws Exception {
+        Entry entry = new Entry("Member expense", EntryType.EXPENSE, BigDecimal.TEN, EDITABLE_DATE,
+            "", category, account, owner);
+        entry.recordCreation(member);
+        entryRepository.saveAndFlush(entry);
+        account.setAmount(new BigDecimal("90"));
+        other.setCurrencyCode("USD");
+        accountRepository.flush();
+        var move = new SyncUpdateEntryRequest(entry.getSyncId(), 0L, "Member expense",
+            EntryType.EXPENSE, BigDecimal.TEN, EDITABLE_DATE, "", other.getSyncId(), category.getSyncId());
+        send(owner, put("/api/sync/timed/entries/" + UUID.randomUUID()), timed(move, null, Instant.now()))
+            .andExpect(status().isOk());
+        assertEquals(member.getId(), entry.getCreatedBy().getId());
+        assertEquals(other.getAccount_id(), entry.getAccount().getAccount_id());
+        assertEquals(0, account.getAmount().compareTo(new BigDecimal("100")));
+        assertEquals(0, other.getAmount().compareTo(new BigDecimal("-10")));
+    }
+
+    @Test void archivingAnAccountPausesItsGrantAndRestoringStartsNewPeriod() throws Exception {
+        UUID id = UUID.randomUUID();
+        send(owner, post("/api/sync/timed/entries/" + UUID.randomUUID()),
+            timed(create(id, "Retained expense"), CREATED, CREATED)).andExpect(status().isCreated());
+        account.setArchivedAt(Instant.now());
+        accountRepository.flush();
+
+        var paused = shares.list(group.getId(), member).get(0);
+        assertTrue(paused.accessGranted());
+        assertFalse(paused.active());
+        assertFalse(paused.balanceVisible());
+        assertEquals(1, operations(false).path("totalElements").longValue());
+
+        account.setArchivedAt(null);
+        accountRepository.flush();
+        var resumed = shares.list(group.getId(), member).get(0);
+        assertTrue(resumed.active());
+        assertTrue(resumed.openedAt().isAfter(paused.openedAt()));
+        assertEquals(1, operations(false).path("totalElements").longValue());
+    }
 }

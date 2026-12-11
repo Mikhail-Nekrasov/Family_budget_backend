@@ -93,6 +93,10 @@ public class GroupAccountService {
             );
         }
 
+        if (account.getArchivedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An archived account cannot be shared");
+        }
+
         if (accessRepository.findAccess(groupId, accountId).isEmpty()
                 && personalShares.wasShared(groupId, account.getSyncId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Use the versioned sharing API to reopen access");

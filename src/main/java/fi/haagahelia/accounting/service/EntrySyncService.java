@@ -205,13 +205,6 @@ public class EntrySyncService {
 
                 personalSyncPolicy.requirePersonalOperationAccount(account, eventTime != null);
 
-                if (existing != null && !existing.getAccount().getSyncId().equals(accountSyncId)
-                        && existing.getCreatedBy() != null
-                        && !currentUser.getId().equals(existing.getCreatedBy().getId())) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "Moving another user's entry requires the group API");
-                }
-
                 var category = categoryRepository.findOwnedBySyncId(
                     categorySyncId, currentUser
                 ).orElseThrow(() -> dependencies.unavailable(

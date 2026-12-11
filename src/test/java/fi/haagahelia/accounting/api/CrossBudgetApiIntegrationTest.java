@@ -154,13 +154,13 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         Entry returned=entryRepository.findById(id).orElseThrow(); assertEquals(syncId,returned.getSyncId()); assertEquals(owner.getId(),returned.getUser().getId());
         assertEquals(owner.getId(),returned.getCreatedBy().getId()); assertEquals(recorded,returned.getRecordedAt()); balance(communal,"100"); balance(personal,type==EntryType.EXPENSE?"90":"110");
     }
-    @Test void entryMoveRequiresEditPermissionOnDestinationAndSameCurrency() throws Exception {
+    @Test void entryMoveRequiresEditPermissionAndKeepsAmountAcrossCurrencies() throws Exception {
         Entry entry=expense(EntryType.EXPENSE); permissions.setPermissions(group.getId(),personal.getAccount_id(),member.getId(),false,true,owner);
         move(member,entry.getSyncId(),UUID.randomUUID(),0,communal,groupCategory.getCategory_id(),null).andExpect(status().isForbidden());
         permissions.setPermissions(group.getId(),communal.getAccount_id(),member.getId(),false,true,owner);
         communal.setCurrencyCode("USD"); accountRepository.flush();
-        move(member,entry.getSyncId(),UUID.randomUUID(),0,communal,groupCategory.getCategory_id(),null).andExpect(status().isBadRequest());
-        balance(personal,"90"); balance(communal,"100");
+        move(member,entry.getSyncId(),UUID.randomUUID(),0,communal,groupCategory.getCategory_id(),null).andExpect(status().isOk());
+        balance(personal,"100"); balance(communal,"90");
     }
     @Test void closedOtherGroupSnapshotIsNotRewrittenByMove() throws Exception {
         BudgetGroup second=groupRepository.findById(groups.createGroup("Retained",owner).id()).orElseThrow();
