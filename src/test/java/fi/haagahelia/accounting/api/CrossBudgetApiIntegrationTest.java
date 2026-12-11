@@ -105,6 +105,36 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         String payload=jdbc.queryForObject("SELECT payload::text FROM sync_personal_entity WHERE user_id=? AND entity_type='TRANSFER' AND sync_id=?",String.class,member.getId(),id);
         assertFalse(payload.contains(personal.getSyncId().toString())); assertFalse(payload.contains("Private bank name"));
     }
+    @Test void onlySenderCanEditAndEitherParticipantCanDeleteAnInterUserTransfer() throws Exception {
+        Account firstRecipient = accountRepository.saveAndFlush(new Account("First recipient", new BigDecimal("100"), "", member));
+        User nextMember = createUser("next_transfer_recipient");
+        membershipRepository.saveAndFlush(new GroupMembership(group, nextMember));
+        Account nextRecipient = accountRepository.saveAndFlush(new Account("Next recipient", new BigDecimal("100"), "", nextMember));
+        shares.open(group.getId(), firstRecipient.getAccount_id(), UUID.randomUUID(), new Open(null, false, false), member);
+        shares.open(group.getId(), nextRecipient.getAccount_id(), UUID.randomUUID(), new Open(null, false, false), nextMember);
+        permissions.setPermissions(group.getId(), personal.getAccount_id(), member.getId(), true, false, owner);
+        permissions.setPermissions(group.getId(), firstRecipient.getAccount_id(), owner.getId(), true, false, member);
+        permissions.setPermissions(group.getId(), nextRecipient.getAccount_id(), owner.getId(), true, false, nextMember);
+        create(member, UUID.randomUUID(), transfer(UUID.randomUUID(), null, personal, firstRecipient, "10", null))
+            .andExpect(status().isForbidden());
+        shares.close(group.getId(), share, UUID.randomUUID(), owner);
+
+        UUID id = UUID.randomUUID();
+        create(owner, UUID.randomUUID(), transfer(id, null, personal, firstRecipient, "10", null)).andExpect(status().isCreated());
+        String participant = jdbc.queryForObject("SELECT details::text FROM sync_transfer_participant WHERE sync_id=? AND user_id=?",
+            String.class, id, member.getId());
+        JsonNode receiverView = json.readTree(participant);
+        assertEquals("Private bank name", receiverView.path("source").path("name").asText());
+        assertFalse(receiverView.path("canEdit").asBoolean());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM sync_transfer_participant WHERE sync_id=? AND user_id=?",
+            Integer.class, id, nextMember.getId()));
+        edit(member, id, transfer(id, 0L, personal, firstRecipient, "20", null)).andExpect(status().isForbidden());
+        edit(owner, id, transfer(id, 0L, personal, nextRecipient, "20", null)).andExpect(status().isOk());
+        balance(personal, "80"); balance(firstRecipient, "100"); balance(nextRecipient, "120");
+        remove(nextMember, id, 1).andExpect(status().isOk());
+        balance(personal, "100"); balance(nextRecipient, "100");
+    }
+
     @Test void editsDeletionAndRestorationPreserveMoneyAndAuthor() throws Exception {
         UUID id=UUID.randomUUID(); create(owner,UUID.randomUUID(),transfer(id,null,personal,communal,"10",null)).andExpect(status().isCreated());
         Instant recorded=transferRepository.findBySyncId(id).orElseThrow().getRecordedAt();
@@ -116,7 +146,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
     @Test void closedPersonalSideFreezesItsSnapshotAndBlocksOtherWriters() throws Exception {
         permissions.setPermissions(group.getId(),personal.getAccount_id(),member.getId(),true,false,owner);
-        UUID id=UUID.randomUUID(); create(member,UUID.randomUUID(),transfer(id,null,personal,communal,"10",null)).andExpect(status().isCreated());
+        UUID id=UUID.randomUUID(); create(owner,UUID.randomUUID(),transfer(id,null,personal,communal,"10",null)).andExpect(status().isCreated());
         shares.close(group.getId(),share,UUID.randomUUID(),owner);
         edit(member,id,transfer(id,0L,personal,communal,"20",null)).andExpect(status().isForbidden());
         mockMvc.perform(get(root()+"/transfers/"+id).with(user(member.getUsername()))).andExpect(status().isOk()).andExpect(jsonPath("$.legs.length()").value(2));
@@ -195,7 +225,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         move(owner,entry.getSyncId(),UUID.randomUUID(),0,communal,groupCategory.getCategory_id(),null).andExpect(status().isConflict());
         balance(personal,"90"); balance(communal,"100");
     }
-    @Test void personalTransferCanBeEditedFromAnotherGroupOnlyWithItsOwnGrants() throws Exception {
+    @Test void anotherGroupCannotGrantPermissionToDebitSomeoneElsesAccount() throws Exception {
         Account other=accountRepository.saveAndFlush(new Account("Other owned",new BigDecimal("100"),"",owner));
         shares.open(group.getId(),other.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner);
         permissions.setPermissions(group.getId(),personal.getAccount_id(),member.getId(),true,false,owner);
@@ -204,14 +234,14 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         membershipRepository.saveAndFlush(new GroupMembership(second,member));
         shares.open(second.getId(),personal.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner);
         shares.open(second.getId(),other.getAccount_id(),UUID.randomUUID(),new Open(null,false,false),owner);
-        UUID id=UUID.randomUUID(); create(member,UUID.randomUUID(),transfer(id,null,personal,other,"10",null)).andExpect(status().isCreated());
+        UUID id=UUID.randomUUID(); create(owner,UUID.randomUUID(),transfer(id,null,personal,other,"10",null)).andExpect(status().isCreated());
         String url="/api/groups/"+second.getId()+"/cross-budget/transfers/"+id+"/commands/"+UUID.randomUUID();
         send(member,put(url),transfer(id,0L,personal,other,"20",null)).andExpect(status().isForbidden());
         permissions.setPermissions(second.getId(),personal.getAccount_id(),member.getId(),true,false,owner);
         permissions.setPermissions(second.getId(),other.getAccount_id(),member.getId(),true,false,owner);
-        send(member,put(url),transfer(id,0L,personal,other,"20",null)).andExpect(status().isOk());
+        send(member,put(url),transfer(id,0L,personal,other,"20",null)).andExpect(status().isForbidden());
         assertEquals(group.getId(),transferRepository.findBySyncId(id).orElseThrow().getBridgeGroup().getId());
-        balance(personal,"80"); balance(other,"120");
+        balance(personal,"90"); balance(other,"110");
     }
     @Test void existingDisclosedPrivateTransferCanUseScopedWriteApi() throws Exception {
         Account other=accountRepository.saveAndFlush(new Account("Other owned",new BigDecimal("100"),"",owner));

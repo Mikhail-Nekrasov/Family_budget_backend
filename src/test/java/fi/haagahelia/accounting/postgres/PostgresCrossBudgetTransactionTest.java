@@ -79,27 +79,27 @@ class PostgresCrossBudgetTransactionTest {
     }
     @Test void simultaneousRetryPostsTwoLegsAndAuditOnce() throws Exception {
         UUID command=UUID.randomUUID(); TransferWrite request=transfer(UUID.randomUUID(),null,"10");
-        var result=together(()->transfers.create(groupId,command,request,member).responseBody(),()->transfers.create(groupId,command,request,member).responseBody());
+        var result=together(()->transfers.create(groupId,command,request,owner).responseBody(),()->transfers.create(groupId,command,request,owner).responseBody());
         assertEquals(result.get(0),result.get(1)); assertEquals(0,balance(personal).compareTo(new BigDecimal("90")));
         assertEquals(0,balance(communal).compareTo(new BigDecimal("110"))); assertEquals(1,journalCount());
     }
     private int edit(UUID id,String amount) {
-        try { return transfers.update(groupId,id,UUID.randomUUID(),transfer(id,0L,amount),member).responseStatus(); }
+        try { return transfers.update(groupId,id,UUID.randomUUID(),transfer(id,0L,amount),owner).responseStatus(); }
         catch(ResponseStatusException error) { return error.getStatusCode().value(); }
     }
     @Test void competingTransferEditsHaveOneWinnerAndConserveMoney() throws Exception {
-        UUID id=UUID.randomUUID(); transfers.create(groupId,UUID.randomUUID(),transfer(id,null,"10"),member);
+        UUID id=UUID.randomUUID(); transfers.create(groupId,UUID.randomUUID(),transfer(id,null,"10"),owner);
         var result=together(()->edit(id,"20"),()->edit(id,"30")); assertTrue(result.contains(200)); assertTrue(result.contains(409));
         assertEquals(0,new BigDecimal("200").compareTo(balance(personal).add(balance(communal)))); assertEquals(2,journalCount());
     }
     @Test void journalFailureRollsBackBothBalancesTransferProjectionAndReceipt() {
         UUID id=UUID.randomUUID(),command=UUID.randomUUID();
         doThrow(new IllegalStateException("Simulated journal failure")).when(journal).saveAndFlush(any(GroupAuditEvent.class));
-        assertThrows(IllegalStateException.class,()->transfers.create(groupId,command,transfer(id,null,"10"),member));
+        assertThrows(IllegalStateException.class,()->transfers.create(groupId,command,transfer(id,null,"10"),owner));
         assertEquals(0,balance(personal).compareTo(new BigDecimal("100"))); assertEquals(0,balance(communal).compareTo(new BigDecimal("100")));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM transfer WHERE sync_id=?",Integer.class,id));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM personal_event WHERE sync_id=?",Integer.class,id));
-        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM sync_command WHERE user_id=? AND command_id=?",Integer.class,member.getId(),command));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM sync_command WHERE user_id=? AND command_id=?",Integer.class,owner.getId(),command));
     }
     private int move(UUID id,Long target) {
         try { return moves.move(groupId,id,UUID.randomUUID(),new Move(0L,target,category,null),member).responseStatus(); }

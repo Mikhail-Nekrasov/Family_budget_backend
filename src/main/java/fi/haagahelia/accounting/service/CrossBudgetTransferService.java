@@ -189,7 +189,22 @@ public class CrossBudgetTransferService {
             }
         });
     }
-    private void rights(Long groupId,Transfer t,User actor) {
+    private boolean betweenUsers(Account from, Account to) {
+        return from.getUser() != null && to.getUser() != null && !from.getUser().getId().equals(to.getUser().getId());
+    }
+    private void requireSender(Account from, User actor) {
+        if (from.getUser() != null && !CrossBudgetAccessService.personalOwner(from, actor))
+            fail(HttpStatus.FORBIDDEN, "Only the source account owner can send this transfer");
+    }
+    private void rights(Long groupId, Transfer t, User actor, boolean deleting) {
+        if (betweenUsers(t.getFromAccount(), t.getToAccount()) && t.getBridgeGroup() != null) {
+            if (!Objects.equals(groupId, t.getBridgeGroup().getId()))
+                fail(HttpStatus.FORBIDDEN, "Transfer belongs to another group");
+            boolean sender = CrossBudgetAccessService.personalOwner(t.getFromAccount(), actor);
+            boolean receiver = CrossBudgetAccessService.personalOwner(t.getToAccount(), actor);
+            if (deleting ? sender || receiver : sender && t.getCreatedBy() != null && actor.getId().equals(t.getCreatedBy().getId())) return;
+            fail(HttpStatus.FORBIDDEN, "Transfer is restricted to its sender and receiver");
+        }
         context(groupId,t.getFromAccount(),t.getToAccount());
         access.write(groupId,t.getFromAccount(),t.getCreatedBy(),actor,false); access.write(groupId,t.getToAccount(),t.getCreatedBy(),actor,false);
     }
@@ -209,7 +224,7 @@ public class CrossBudgetTransferService {
     @Transactional
     public CompletedCommand create(Long groupId,UUID commandId,TransferWrite request,User actor) {
         BudgetGroup group=access.group(groupId,actor,true); Account from=access.account(request.fromAccountId()),to=access.account(request.toAccountId());
-        context(groupId,from,to); access.write(groupId,from,null,actor,true); access.write(groupId,to,null,actor,true);
+        context(groupId,from,to); requireSender(from,actor); access.write(groupId,from,null,actor,true); access.write(groupId,to,null,actor,true);
         return execute(groupId,request.syncId(),commandId,"CREATE",request,actor,201,()->{
             if(request.syncId()==null || request.expectedVersion()!=null) fail(HttpStatus.BAD_REQUEST,"New sync ID and no expected version are required");
             if(transfers.existsBySyncId(request.syncId()) || jdbc.queryForObject("SELECT count(*) FROM context_transfer_tombstone WHERE sync_id=?",Long.class,request.syncId())>0) fail(HttpStatus.CONFLICT,"Transfer sync ID is already in use");
@@ -224,11 +239,11 @@ public class CrossBudgetTransferService {
     }
     @Transactional
     public CompletedCommand update(Long groupId,UUID syncId,UUID commandId,TransferWrite request,User actor) {
-        BudgetGroup group=access.group(groupId,actor,true); Loaded loaded=load(groupId,syncId); Transfer t=loaded.transfer(); rights(groupId,t,actor); TransferView before=view(groupId,loaded);
+        BudgetGroup group=access.group(groupId,actor,true); Loaded loaded=load(groupId,syncId); Transfer t=loaded.transfer(); rights(groupId,t,actor,false); TransferView before=view(groupId,loaded);
         return execute(groupId,syncId,commandId,"UPDATE",request,actor,200,()->{
             expected(request.expectedVersion(),version(loaded,groupId),before); fields(request);
             if(request.syncId()!=null && !syncId.equals(request.syncId())) fail(HttpStatus.BAD_REQUEST,"Sync ID cannot be changed");
-            Account from=access.account(request.fromAccountId()),to=access.account(request.toAccountId()); context(groupId,from,to);
+            Account from=access.account(request.fromAccountId()),to=access.account(request.toAccountId()); context(groupId,from,to); requireSender(from,actor);
             access.write(groupId,from,t.getCreatedBy(),actor,false); access.write(groupId,to,t.getCreatedBy(),actor,false);
             if(loaded.deleted() && (from.getAccount_id().equals(t.getFromAccount().getAccount_id()) && !from.getCurrencyCode().equals(t.getSourceCurrencyCode())
                 || to.getAccount_id().equals(t.getToAccount().getAccount_id()) && !to.getCurrencyCode().equals(t.getTargetCurrencyCode())))
@@ -260,7 +275,7 @@ public class CrossBudgetTransferService {
     }
     @Transactional
     public CompletedCommand delete(Long groupId,UUID syncId,UUID commandId,DeleteWrite request,User actor) {
-        BudgetGroup group=access.group(groupId,actor,true); Loaded loaded=load(groupId,syncId); Transfer t=loaded.transfer(); rights(groupId,t,actor); TransferView before=view(groupId,loaded);
+        BudgetGroup group=access.group(groupId,actor,true); Loaded loaded=load(groupId,syncId); Transfer t=loaded.transfer(); rights(groupId,t,actor,true); TransferView before=view(groupId,loaded);
         return execute(groupId,syncId,commandId,"DELETE",request,actor,200,()->{
             long actual=version(loaded,groupId);
             if(request.expectedVersion()!=null && request.expectedVersion()>=0 && request.expectedVersion()<actual) return new DeletionPrevented(t.getId(),actual,false,"CHANGED_SINCE_DELETE_BASE",before);
