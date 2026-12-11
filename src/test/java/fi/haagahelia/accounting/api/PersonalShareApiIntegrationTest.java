@@ -57,6 +57,37 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         account=accountRepository.saveAndFlush(new Account("Private balance",new BigDecimal("123.45"),"",owner));
         category=categoryRepository.saveAndFlush(new Category("Private groceries",EntryType.EXPENSE,owner));
     }
+    @Test
+    void ownerCanArchiveAndRestoreAnOpenAccountWithItsHistoryIntact() throws Exception {
+        expense("Retained expense");
+        long shareId = open(true).path("id").longValue();
+        long version = accountRepository.findById(account.getAccount_id()).orElseThrow().getVersion();
+
+        mockMvc.perform(post("/api/sync/accounts/" + UUID.randomUUID() + "/archive-state")
+                .with(user(owner.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of(
+                    "syncId", account.getSyncId(), "expectedVersion", version + 1, "archived", true))))
+            .andExpect(status().isConflict());
+
+        JsonNode archived = tree(mockMvc.perform(post("/api/sync/accounts/" + UUID.randomUUID() + "/archive-state")
+                .with(user(owner.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of(
+                    "syncId", account.getSyncId(), "expectedVersion", version, "archived", true))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.archivedAt").isNotEmpty()));
+        mockMvc.perform(get(root()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].active").value(false));
+        assertEquals(1, operations(shareId, false).path("totalElements").longValue());
+
+        mockMvc.perform(post("/api/sync/accounts/" + UUID.randomUUID() + "/archive-state")
+                .with(user(owner.getUsername())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of(
+                    "syncId", account.getSyncId(), "expectedVersion", archived.path("version").longValue(), "archived", false))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.archivedAt").isEmpty());
+        mockMvc.perform(get(root()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].active").value(true));
+        assertEquals(1, operations(shareId, false).path("totalElements").longValue());
+    }
+
     @Test void groupSeesSharedAccountAndDisclosedCategoryAppearance() throws Exception {
         var settings = json.createObjectNode()
             .put("account:" + account.getSyncId() + ":color", "#335577")

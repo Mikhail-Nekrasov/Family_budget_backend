@@ -147,7 +147,7 @@ public class AccountSyncService {
             request,
             HttpStatus.OK.value(),
             () -> {
-                Account account = findAccountForEdit(syncId, expectedVersion, currentUser);
+                Account account = findAccountForEdit(syncId, expectedVersion, currentUser, false);
 
                 if (request.name() == null || request.name().isBlank()) {
                     throw new ResponseStatusException(
@@ -229,7 +229,7 @@ public class AccountSyncService {
             request,
             HttpStatus.OK.value(),
             () -> {
-                Account account = findAccountForEdit(syncId, expectedVersion, currentUser);
+                Account account = findAccountForEdit(syncId, expectedVersion, currentUser, true);
 
                 boolean currentlyArchived = account.getArchivedAt() != null;
 
@@ -256,14 +256,14 @@ public class AccountSyncService {
         );
     }
 
-    private Account findAccountForEdit(UUID syncId, Long expectedVersion, User currentUser) {
+    private Account findAccountForEdit(UUID syncId, Long expectedVersion, User currentUser, boolean archiveStateOnly) {
         var existing = accountRepository.findOwnedBySyncId(syncId, currentUser);
         if (existing.isEmpty()) {
             var restored = dependencies.restoreEditedDependency(currentUser.getId(), "ACCOUNT", syncId, expectedVersion);
             return accountRepository.findById(restored.id()).orElseThrow();
         }
         Account account = existing.get();
-        personalSyncPolicy.requirePrivateAccount(account);
+        if (!archiveStateOnly) personalSyncPolicy.requirePrivateAccount(account);
         if (!expectedVersion.equals(account.getVersion())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Account version conflict. Synchronize before retrying.");
