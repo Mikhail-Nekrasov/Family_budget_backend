@@ -105,22 +105,30 @@ public class CrossBudgetEntryMoveService {
         if (!availableInGroup(groupId, from)) return List.of();
         access.write(groupId, from, entry.getCreatedBy(), actor, false);
         visibleSource(groupId, entry, actor);
+        boolean own = isAuthor(entry, actor);
         var ids = jdbc.queryForList("""
             SELECT account_id FROM account WHERE archived_at IS NULL AND account_id <> ?
-            AND (group_id = ? OR account_id IN (
+            AND (group_id = ? OR (? AND user_id = ?) OR account_id IN (
                 SELECT source_account_id FROM personal_share WHERE group_id = ? AND active
             ))
-            """, Long.class, from.getAccount_id(), groupId, groupId);
+            """, Long.class, from.getAccount_id(), groupId, own, actor.getId(), groupId);
         List<MoveTarget> result = new ArrayList<>();
         for (Long id : ids) {
             Account target = access.account(id);
+            if (own && CrossBudgetAccessService.personalOwner(target, actor)) {
+                result.add(new MoveTarget(target.getSyncId(), true));
+                continue;
+            }
             var rights = permissions.getMyPermissions(groupId, id, actor);
-            boolean own = entry.getCreatedBy() != null && actor.getId().equals(entry.getCreatedBy().getId());
             if (own ? rights.ownOperations() : rights.otherOperations()) {
                 result.add(new MoveTarget(target.getSyncId(), acceptsDate(groupId, target, date)));
             }
         }
         return result;
+    }
+
+    private static boolean isAuthor(Entry entry, User actor) {
+        return entry.getCreatedBy() != null && actor.getId().equals(entry.getCreatedBy().getId());
     }
 
     private record Key(Long groupId,UUID syncId,Move request) {}
@@ -139,7 +147,12 @@ public class CrossBudgetEntryMoveService {
             if(!request.expectedVersion().equals(entry.getVersion())) throw new GroupVersionConflictException(before);
             if(from.getAccount_id().equals(to.getAccount_id())) fail(HttpStatus.BAD_REQUEST,"Choose a different target account");
             MoveEdit edit = request.edit();
-            boolean strictMove = edit != null || (entry.getCreatedBy() == null || !actor.getId().equals(entry.getCreatedBy().getId()));
+            boolean returningToOwnAccount = isAuthor(entry, actor)
+                && !CrossBudgetAccessService.personalOwner(from, actor)
+                && CrossBudgetAccessService.personalOwner(to, actor);
+            boolean strictMove = !returningToOwnAccount && (edit != null || !isAuthor(entry, actor));
+            if (returningToOwnAccount && !availableInGroup(groupId, from))
+                fail(HttpStatus.FORBIDDEN, "Source account is unavailable");
             if (strictMove && (!availableInGroup(groupId, from) || !availableInGroup(groupId, to)))
                 fail(HttpStatus.FORBIDDEN, "Both accounts must be available in the same group");
             if (edit != null) {
@@ -148,7 +161,7 @@ public class CrossBudgetEntryMoveService {
                     edit.description(), request.categoryId(), request.defaultKey()), to, false);
                 int offset = edit.offsetMinutes() == null ? 0 : edit.offsetMinutes();
                 if (offset < -18 * 60 || offset > 18 * 60) fail(HttpStatus.BAD_REQUEST, "Invalid transaction time zone offset");
-                if (!acceptsDate(groupId, to, edit.dateTime().toInstant(ZoneOffset.ofTotalSeconds(offset * 60))))
+                if (!returningToOwnAccount && !acceptsDate(groupId, to, edit.dateTime().toInstant(ZoneOffset.ofTotalSeconds(offset * 60))))
                     fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");
             } else if (strictMove && !acceptsDate(groupId, to, entry.getDateTime().toInstant(ZoneOffset.UTC))) {
                 fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");

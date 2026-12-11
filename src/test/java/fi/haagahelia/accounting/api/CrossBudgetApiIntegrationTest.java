@@ -300,4 +300,34 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         assertEquals("Updated", shares.entryProjection(group.getId(), targetShare, entry.getSyncId(), member).data().path("title").asString());
         assertEquals(date, entryRepository.findBySyncId(entry.getSyncId()).orElseThrow().getDateTime());
     }
+
+    @Test void authorCanReturnExpenseDirectlyToUnsharedPersonalAccount() throws Exception {
+        Account privateTarget = accountRepository.saveAndFlush(new Account("Private destination", BigDecimal.ZERO, "", member));
+        Category privateCategory = categoryRepository.saveAndFlush(new Category("Private category", EntryType.EXPENSE, member));
+        permissions.setPermissions(group.getId(), personal.getAccount_id(), member.getId(), true, false, owner);
+        Entry entry = new Entry("Member expense", EntryType.EXPENSE, BigDecimal.TEN, date, "", category, personal, owner);
+        entry.recordCreation(member);
+        personal.setAmount(new BigDecimal("90"));
+        entryRepository.saveAndFlush(entry);
+
+        String endpoint = root() + "/entries/" + entry.getSyncId();
+        mockMvc.perform(get(endpoint + "/move-target-options")
+                .param("dateTime", date.minusDays(1).toInstant(ZoneOffset.UTC).toString()).with(user(member.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.accountSyncId == '%s')].availableOnDate", privateTarget.getSyncId()).value(true));
+        var request = new Move(0L, privateTarget.getAccount_id(), privateCategory.getCategory_id(), null,
+            new MoveEdit("Member expense", BigDecimal.TEN, date.minusDays(1), "", 0));
+        send(member, post(endpoint + "/move/commands/" + UUID.randomUUID()), request).andExpect(status().isOk());
+
+        balance(personal, "100");
+        balance(privateTarget, "-10");
+        assertEquals(member.getId(), entry.getCreatedBy().getId());
+        assertEquals(privateTarget.getAccount_id(), entry.getAccount().getAccount_id());
+        assertTrue(shares.entryProjection(group.getId(), share, entry.getSyncId(), owner).deleted());
+        String history = mockMvc.perform(get("/api/groups/" + group.getId() + "/financial-history")
+            .with(user(owner.getUsername()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(history.contains("Private destination"));
+        assertFalse(history.contains("Private category"));
+        assertFalse(history.contains(privateTarget.getSyncId().toString()));
+    }
 }
