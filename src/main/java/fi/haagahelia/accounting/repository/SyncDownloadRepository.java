@@ -57,9 +57,15 @@ public class SyncDownloadRepository {
             """
             INSERT INTO sync_download_item
                 (download_id, position, entity_type, sync_id, action, payload)
-            SELECT ?, row_number() OVER (ORDER BY entity_type, sync_id),
-                   entity_type, sync_id, 'UPSERT', payload
-            FROM sync_personal_entity WHERE user_id = ?
+            SELECT ?, row_number() OVER (ORDER BY current_entity.entity_type, current_entity.sync_id),
+                   current_entity.entity_type, current_entity.sync_id, 'UPSERT',
+                   CASE WHEN e.id IS NULL THEN current_entity.payload ELSE current_entity.payload ||
+                       jsonb_build_object('createdByUserId', e.created_by, 'createdByUsername', author.username) END
+            FROM sync_personal_entity current_entity
+            LEFT JOIN entry e ON current_entity.entity_type = 'ENTRY' AND e.sync_id = current_entity.sync_id
+                AND e.user_id = current_entity.user_id
+            LEFT JOIN users author ON author.id = e.created_by
+            WHERE current_entity.user_id = ?
             """, id, userId
         );
         updateCount(id);
@@ -73,7 +79,8 @@ public class SyncDownloadRepository {
             SELECT ?, row_number() OVER (ORDER BY changed.entity_type, changed.sync_id),
                    changed.entity_type, changed.sync_id,
                    CASE WHEN current_entity.sync_id IS NULL THEN 'DELETE' ELSE 'UPSERT' END,
-                   current_entity.payload
+                   CASE WHEN e.id IS NULL THEN current_entity.payload ELSE current_entity.payload ||
+                       jsonb_build_object('createdByUserId', e.created_by, 'createdByUsername', author.username) END
             FROM (
                 SELECT DISTINCT entity_type, sync_id FROM sync_change
                 WHERE user_id = ?
@@ -82,6 +89,9 @@ public class SyncDownloadRepository {
             LEFT JOIN sync_personal_entity current_entity
                 ON current_entity.user_id = ? AND current_entity.entity_type = changed.entity_type
                 AND current_entity.sync_id = changed.sync_id
+            LEFT JOIN entry e ON current_entity.entity_type = 'ENTRY' AND e.sync_id = current_entity.sync_id
+                AND e.user_id = current_entity.user_id
+            LEFT JOIN users author ON author.id = e.created_by
             """, id, userId, previousSnapshot, userId
         );
         updateCount(id);
