@@ -32,6 +32,13 @@ public class EmailRegistrationCode {
     @Column(nullable = false)
     private int attempts;
 
+    private Instant verifiedAt;
+
+    public void verify(String tokenHash, Instant now) {
+        codeHash = tokenHash;
+        verifiedAt = now;
+    }
+
     public EmailRegistrationCode(String email) {
         this.email = email;
     }
@@ -41,6 +48,7 @@ public class EmailRegistrationCode {
         this.codeHash = codeHash;
         this.issuedAt = issuedAt;
         this.attempts = 0;
+        this.verifiedAt = null;
     }
 
     public void recordFailedAttempt() {

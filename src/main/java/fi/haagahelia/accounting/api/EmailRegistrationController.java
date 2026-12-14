@@ -50,6 +50,33 @@ public class EmailRegistrationController {
         }
     }
 
+    @PostMapping("/verify")
+    public ResponseEntity<VerifiedEmail> verify(@RequestBody Verification request) {
+        UUID token = registration.verify(request.email(), request.challengeId(), request.code())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The verification code is invalid or expired"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new VerifiedEmail(token));
+    }
+
+    @PostMapping("/complete")
+    public ResponseEntity<AuthResponse> complete(@RequestBody Completion request) {
+        try {
+            var user = registration.complete(request.email(), request.verificationToken(), request.username(),
+                    request.password(), request.passwordConfirm())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Email verification has expired"));
+            return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                    .body(new AuthResponse(user.getUsername()));
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email address or username is already in use");
+        }
+    }
+
+    public record Verification(String email, UUID challengeId, String code) {}
+    public record VerifiedEmail(UUID verificationToken) {}
+    public record Completion(String email, UUID verificationToken, String username,
+            String password, String passwordConfirm) {}
+
     public record CodeRequest(String email) {}
     public record Challenge(UUID challengeId) {}
     public record Confirmation(String email, UUID challengeId, String code, String username,

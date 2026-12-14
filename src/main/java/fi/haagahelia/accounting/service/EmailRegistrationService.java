@@ -87,22 +87,60 @@ public class EmailRegistrationService {
             String password, String passwordConfirm) {
         String email = normalize(address);
         requireCodeSecret();
+        var request = checkCode(email, challengeId, code);
+        if (request == null) return Optional.empty();
+        return Optional.of(createAccount(request, username, password, passwordConfirm));
+    }
+
+    @Transactional
+    public Optional<UUID> verify(String address, UUID challengeId, String code) {
+        String email = normalize(address);
+        requireCodeSecret();
+        var request = checkCode(email, challengeId, code);
+        if (request == null) return Optional.empty();
+
+        UUID token = UUID.randomUUID();
+        request.verify(HexFormat.of().formatHex(hash(challengeId, token.toString())), Instant.now());
+        return Optional.of(token);
+    }
+
+    @Transactional
+    public Optional<User> complete(String address, UUID token, String username, String password,
+            String passwordConfirm) {
+        String email = normalize(address);
+        requireCodeSecret();
         var request = codes.findByEmail(email).orElse(null);
-        if (request == null || !request.getChallengeId().equals(challengeId)
+        if (request == null || request.getVerifiedAt() == null || token == null
+                || !Instant.now().isBefore(request.getVerifiedAt().plus(CODE_LIFETIME))
+                || !MessageDigest.isEqual(HexFormat.of().parseHex(request.getCodeHash()),
+                        hash(request.getChallengeId(), token.toString()))) {
+            return Optional.empty();
+        }
+        return Optional.of(createAccount(request, username, password, passwordConfirm));
+    }
+
+    private EmailRegistrationCode checkCode(String email, UUID challengeId, String code) {
+        var request = codes.findByEmail(email).orElse(null);
+        if (request == null || request.getVerifiedAt() != null || !request.getChallengeId().equals(challengeId)
                 || request.getAttempts() >= MAX_ATTEMPTS
                 || !Instant.now().isBefore(request.getIssuedAt().plus(CODE_LIFETIME))) {
-            return Optional.empty();
+            return null;
         }
 
         if (code == null || !code.matches("[0-9]{6}")
                 || !MessageDigest.isEqual(HexFormat.of().parseHex(request.getCodeHash()), hash(challengeId, code))) {
             request.recordFailedAttempt();
-            return Optional.empty();
+            return null;
         }
 
-        User user = registrations.registerVerified(username, password, passwordConfirm, email);
+        return request;
+    }
+
+    private User createAccount(EmailRegistrationCode request, String username, String password,
+            String passwordConfirm) {
+        User user = registrations.registerVerified(username, password, passwordConfirm, request.getEmail());
         codes.delete(request);
-        return Optional.of(user);
+        return user;
     }
 
     private void requireCodeSecret() {

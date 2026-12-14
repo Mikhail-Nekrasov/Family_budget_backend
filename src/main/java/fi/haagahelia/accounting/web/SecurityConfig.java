@@ -96,6 +96,9 @@ public class SecurityConfig {
                     "/api/auth/register",
                     "/api/auth/email/register/code",
                     "/api/auth/email/register/confirm",
+                    "/api/auth/email/register/verify",
+                    "/api/auth/email/register/complete",
+                    "/api/auth/email/login",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",
                     AppStoreNotificationController.PATH

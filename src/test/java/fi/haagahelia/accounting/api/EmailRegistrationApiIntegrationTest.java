@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +22,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.ResultActions;
 
 import fi.haagahelia.accounting.repository.UserRepository;
@@ -69,6 +72,33 @@ class EmailRegistrationApiIntegrationTest {
 
         confirm(email, challenge.id(), challenge.code(), username).andExpect(status().isBadRequest());
         assertNull(users.findByUsername(username));
+    }
+
+    @Test
+    void verifiesBeforeCreatingAccountAndLogsInWithVerifiedEmail() throws Exception {
+        String email = "email-registration-steps@example.test";
+        String username = "email_registration_steps";
+        Challenge challenge = issue(email);
+        var verificationBody = Map.of("email", email, "challengeId", challenge.id(), "code", challenge.code());
+        var verified = send("/verify", verificationBody).andExpect(status().isOk()).andReturn().getResponse();
+        String token = json.readTree(verified.getContentAsString()).get("verificationToken").asText();
+        assertNull(users.findByUsername(username));
+        send("/verify", verificationBody).andExpect(status().isBadRequest());
+        confirm(email, challenge.id(), challenge.code(), username).andExpect(status().isBadRequest());
+
+        var completion = Map.of("email", email, "verificationToken", token, "username", username,
+                "password", PASSWORD, "passwordConfirm", PASSWORD);
+        send("/complete", completion).andExpect(status().isCreated());
+        send("/complete", completion).andExpect(status().isBadRequest());
+
+        var login = mvc.perform(post("/api/auth/email/login").with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("email", email.toUpperCase(java.util.Locale.ROOT),
+                        "password", PASSWORD))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(username)).andReturn();
+        var session = (MockHttpSession) login.getRequest().getSession(false);
+        mvc.perform(get("/api/auth/me").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(username));
     }
 
     private Challenge issue(String email) throws Exception {
