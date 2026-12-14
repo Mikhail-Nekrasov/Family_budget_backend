@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,14 +29,14 @@ public class DataInitializer implements CommandLineRunner{
     private final AccountRepository accountRepository;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
     public DataInitializer(EntryRepository entryRepository,
                            CategoryRepository categoryRepository,
                            AccountRepository accountRepository,
                            UserRepository userRepository,
                            RoleRepository roleRepository,
-                           BCryptPasswordEncoder passwordEncoder) {
+                           PasswordEncoder passwordEncoder) {
         this.entryRepository = entryRepository;
         this.categoryRepository = categoryRepository;
         this.accountRepository = accountRepository;

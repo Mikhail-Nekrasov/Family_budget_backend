@@ -13,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,7 +38,7 @@ class RegistrationApiIntegrationTest {
     private UserRepository userRepository;
 
     @Autowired
-    private BCryptPasswordEncoder passwordEncoder;
+    private PasswordEncoder passwordEncoder;
 
     @Autowired
     private CategoryRepository categoryRepository;
@@ -90,6 +91,31 @@ class RegistrationApiIntegrationTest {
             .filter(category -> category.getType() == EntryType.INCOME).count());
         assertTrue(categories.stream().allMatch(category -> category.getDefaultKey() != null));
         assertEquals(38L, categories.stream().map(Category::getDefaultKey).distinct().count());
+    }
+
+    @Test
+    void acceptsLongUnicodePasswordsAndExistingBcryptHashes() throws Exception {
+        String username = "unicode_password_user";
+        String password = " 密碼🙂 ".repeat(25);
+        User saved = registrationService.register(username, password, password);
+
+        mockMvc.perform(post("/api/auth/login")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("username", username)
+                .param("password", password))
+            .andExpect(status().isOk());
+
+        String legacyPassword = "existing-test-password";
+        saved.setPassword(new BCryptPasswordEncoder().encode(legacyPassword));
+        userRepository.saveAndFlush(saved);
+
+        mockMvc.perform(post("/api/auth/login")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("username", username)
+                .param("password", legacyPassword))
+            .andExpect(status().isOk());
     }
 
     @Test

@@ -1,6 +1,8 @@
 package fi.haagahelia.accounting.web;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -15,6 +17,9 @@ import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -38,8 +43,19 @@ public class SecurityConfig {
     }
 
     @Bean
-    public BCryptPasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+    public PasswordEncoder passwordEncoder() {
+        String current = "pbkdf2@SpringSecurity_v5_8";
+        var encoder = new DelegatingPasswordEncoder(current,
+                Map.of(current, Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8()));
+        encoder.setDefaultPasswordEncoderForMatches(new BCryptPasswordEncoder() {
+            @Override
+            protected boolean matchesNonNull(String rawPassword, String encodedPassword) {
+                // Existing users have unprefixed BCrypt hashes.
+                return rawPassword.getBytes(StandardCharsets.UTF_8).length <= 72
+                    && super.matchesNonNull(rawPassword, encodedPassword);
+            }
+        });
+        return encoder;
     }
 
     @Bean
@@ -78,6 +94,8 @@ public class SecurityConfig {
                     HttpMethod.POST,
                     "/api/auth/login",
                     "/api/auth/register",
+                    "/api/auth/email/register/code",
+                    "/api/auth/email/register/confirm",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",
                     AppStoreNotificationController.PATH

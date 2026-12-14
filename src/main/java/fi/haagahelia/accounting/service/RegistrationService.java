@@ -1,10 +1,9 @@
 package fi.haagahelia.accounting.service;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -19,12 +18,12 @@ public class RegistrationService {
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
     private final RegistrationCategoryService registrationCategories;
 
     public RegistrationService(UserRepository userRepository,
                                RoleRepository roleRepository,
-                               BCryptPasswordEncoder passwordEncoder,
+                               PasswordEncoder passwordEncoder,
                                RegistrationCategoryService registrationCategories) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
@@ -36,7 +35,11 @@ public class RegistrationService {
     public User register(String username,
                          String password,
                          String passwordConfirm) {
+        return registerVerified(username, password, passwordConfirm, null);
+    }
 
+    @Transactional
+    public User registerVerified(String username, String password, String passwordConfirm, String verifiedEmail) {
         if (username == null || username.isBlank()) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
@@ -51,10 +54,11 @@ public class RegistrationService {
             );
         }
 
-        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+        int length = password.codePointCount(0, password.length());
+        if (length < 8 || length > 128) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "Password must not exceed 72 UTF-8 bytes"
+                "Password must be between 8 and 128 characters"
             );
         }
 
@@ -82,6 +86,7 @@ public class RegistrationService {
 
         User user = new User();
         user.setUsername(username);
+        user.setVerifiedEmail(verifiedEmail);
         user.setPassword(passwordEncoder.encode(password));
         user.setRoles(Set.of(role));
 

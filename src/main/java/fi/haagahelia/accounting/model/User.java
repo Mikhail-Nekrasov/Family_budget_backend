@@ -30,6 +30,9 @@ public class User {
     private String username;
     private String password;
 
+    @Column(name = "verified_email", unique = true, length = 254)
+    private String verifiedEmail;
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
         name = "users_roles",
