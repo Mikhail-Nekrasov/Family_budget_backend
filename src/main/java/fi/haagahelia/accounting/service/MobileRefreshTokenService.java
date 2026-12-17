@@ -52,6 +52,11 @@ public class MobileRefreshTokenService {
     }
     @Transactional
     public String issue(String username,String device) {
+        return issue(username, device, null, null);
+    }
+
+    @Transactional
+    public String issue(String username, String device, java.util.UUID installation, String previousHash) {
         User user = users.findByUsername(username);
         if (user == null) throw invalidToken();
         Instant now = Instant.now();
@@ -62,6 +67,13 @@ public class MobileRefreshTokenService {
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         var stored=new MobileRefreshToken(hash(token), user.getId(), now.plus(Duration.ofDays(30)));
         if(device!=null && !device.isBlank() && device.length()<=100) stored.setDeviceName(device);
+        if (installation != null) {
+            String key = hash(user.getId() + ":" + installation);
+            db.queryForObject("select id from users where id=? for update", Long.class, user.getId());
+            db.update("delete from mobile_refresh_token where user_id=? and (installation_hash=? or token_hash=?)",
+                    user.getId(), key, previousHash);
+            stored.setInstallationHash(key);
+        }
         tokens.save(stored);
         return token;
     }

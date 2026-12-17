@@ -18,7 +18,7 @@ public class AccountErasure {
         String anonymous="Deleted-"+UUID.randomUUID();
         db.update("insert into erased_device select token_hash from mobile_refresh_token where user_id=?",id);
         db.update("delete from mobile_refresh_token where user_id=?",id);
-        db.update("delete from email_registration_code where email=?",user.getVerifiedEmail());
+        if (user.getVerifiedEmail() != null) db.update("delete from email_registration_code where email=?",user.getVerifiedEmail());
         db.update("delete from group_invitation where invited_by_id=? or invited_user_id=?",id,id);
         db.update("""
             update budget_group set ownership_offer_id=null,ownership_recipient_id=null,

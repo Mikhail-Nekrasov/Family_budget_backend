@@ -26,6 +26,54 @@ class SecurityFlowTest {
     @Autowired AuthLimits limits;
     @MockitoBean RegistrationEmailSender mail;
 
+    @Test void recoveryAcceptsMobilePayloadWithoutArchive() throws Exception {
+        String email = "mobile-recovery@example.org";
+        registration.registerVerified("mobileRecovery","strong sample password","strong sample password",email);
+        var response = mvc.perform(post("/api/auth/recovery/code").with(csrf())
+                .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("email",email))))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        UUID id = UUID.fromString(json.readTree(response.getContentAsString()).asString());
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(mail).sendRecovery(eq(email),code.capture(),eq(id));
+        mvc.perform(post("/api/auth/recovery/verify").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(java.util.Map.of("id",id,"code",code.getValue()))))
+                .andExpect(status().isOk());
+    }
+
+    @Test void legacyDeletionRejectsIncorrectPassword() throws Exception {
+        registration.register("legacyWrong","strong sample password","strong sample password");
+        mvc.perform(post("/api/auth/security/delete-legacy").with(csrf()).session(device("legacyWrong"))
+                .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("password","wrong"))))
+                .andExpect(status().isBadRequest());
+        assertNotNull(users.findByUsername("legacyWrong"));
+    }
+
+    @Test void verifiedAccountCannotUsePasswordOnlyDeletion() throws Exception {
+        String password = "strong sample password";
+        registration.registerVerified("verifiedDelete",password,password,"verified-delete@example.org");
+        mvc.perform(post("/api/auth/security/delete-legacy").with(csrf()).session(device("verifiedDelete"))
+                .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("password",password))))
+                .andExpect(status().isConflict());
+        assertNotNull(users.findByUsername("verifiedDelete"));
+    }
+
+    @Test void repeatedInstallationReplacesOnlyItsOwnLogin() throws Exception {
+        String name = "installationTest", password = "strong sample password";
+        registration.registerVerified(name,password,password,"install@example.org");
+        var first = device(name);
+        var response = mvc.perform(post("/api/auth/mobile/token").session(first).with(csrf())
+                .header("X-Installation-Id",UUID.randomUUID())).andExpect(status().isOk()).andReturn().getResponse();
+        var marker = response.getCookie("fb_install");
+        assertNotNull(marker);
+        var second = device(name);
+        mvc.perform(post("/api/auth/mobile/token").session(second).with(csrf()).cookie(marker))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/auth/security").session(second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.devices.length()").value(1));
+        mvc.perform(get("/api/auth/me").session(first)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").session(second)).andExpect(status().isOk());
+    }
+
     @Test void recoveryIsSingleUseAndRevokesDevices(){
         var email="recover@example.org";
         var user=registration.registerVerified("recoverme","original test value","original test value",email);

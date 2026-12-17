@@ -32,6 +32,27 @@ public class SecurityProofs {
     private static ResponseStatusException invalid(){
         return new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_CODE");
     }
+    private void checkPassword(String name, User user, String password) {
+        if(limits.attempt("user:"+name,false)>0)
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"LOGIN_LIMIT");
+        if(password==null || !passwords.matches(password,user.getPassword())){
+            limits.attempt("user:"+name,true);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"WRONG_PASSWORD");
+        }
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public User legacyDeletion(String name, String password) {
+        User user = users.findByUsername(name);
+        if (user == null) throw invalid();
+        em.refresh(user, LockModeType.PESSIMISTIC_WRITE);
+        if (!name.equals(user.getUsername()) || user.getVerifiedEmail() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "EMAIL_CODE_REQUIRED");
+        }
+        checkPassword(name, user, password);
+        return user;
+    }
+
     public User locked(String name) {
         User u=users.findByUsername(name);
         if(u==null) throw invalid();
@@ -55,12 +76,7 @@ public class SecurityProofs {
         if(purpose==null)throw invalid();
         if(!Set.of("email","password","delete").contains(purpose))throw invalid();
         User user=locked(name);
-        if(limits.attempt("user:"+name,false)>0)
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"LOGIN_LIMIT");
-        if(password==null || !passwords.matches(password,user.getPassword())){
-            limits.attempt("user:"+name,true);
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"WRONG_PASSWORD");
-        }
+        checkPassword(name, user, password);
         if(purpose.equals("email")){
             String target=codes.normalize(address);
             if(users.existsByVerifiedEmail(target)) throw new ResponseStatusException(HttpStatus.CONFLICT,"EMAIL_USED");

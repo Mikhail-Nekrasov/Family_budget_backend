@@ -33,7 +33,7 @@ public class AccountSecurityController {
         this.mail=mail;this.limits=limits;this.db=db;this.erasure=erasure;
     }
     public record Input(String purpose,String email,String password,UUID id,String code,UUID token,
-                        String confirmation,boolean archive) {}
+                        String confirmation,Boolean archive) {}
     @PostMapping("/recovery/code")
     public UUID recovery(@RequestBody Input input){
         return proofs.start(null,"reset",null,input.email());
@@ -93,7 +93,7 @@ public class AccountSecurityController {
                 mail.notifyChange(user.getVerifiedEmail(),message);
             }
             case "delete" -> {
-                if(!input.archive() && !owned(user).isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"GROUPS");
+                if(!Boolean.TRUE.equals(input.archive()) && !owned(user).isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"GROUPS");
                 erasure.erase(user);
                 request.getSession().invalidate();
                 return;
@@ -102,6 +102,17 @@ public class AccountSecurityController {
         }
         revokeOthers(user,request);
     }
+    @Transactional
+    @PostMapping("/security/delete-legacy")
+    public void deleteLegacy(Authentication auth, @RequestBody Input input, HttpServletRequest request) {
+        User user = proofs.legacyDeletion(auth.getName(), input.password());
+        if (!Boolean.TRUE.equals(input.archive()) && !owned(user).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "GROUPS");
+        }
+        erasure.erase(user);
+        request.getSession().invalidate();
+    }
+
     private void revokeOthers(User user,HttpServletRequest request){
         String hash=current(request);
         db.update("delete from mobile_refresh_token where user_id=? and token_hash<>?",user.getId(),hash);

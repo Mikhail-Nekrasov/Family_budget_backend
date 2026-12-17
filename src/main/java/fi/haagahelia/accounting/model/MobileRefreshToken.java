@@ -20,6 +20,7 @@ public class MobileRefreshToken {
 
     @Column(nullable = false)
     private Instant expiresAt;
+    @lombok.Setter @Column(name = "installation_hash", length = 64) private String installationHash;
     @lombok.Getter private java.util.UUID deviceId = java.util.UUID.randomUUID();
     @lombok.Getter @lombok.Setter private String deviceName = "Mobile";
     @lombok.Getter private Instant lastSeen = Instant.now();

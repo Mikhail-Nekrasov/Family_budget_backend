@@ -19,6 +19,25 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
+    @Autowired private AccountSecurityController security;
+    @Autowired private org.springframework.security.crypto.password.PasswordEncoder encoder;
+
+    @Test void passwordOnlyDeletionRequiresCorrectPasswordAndExplicitArchiving() throws Exception {
+        expense("Shared memory");
+        long shareId = open(true).path("id").longValue();
+        String password = "correct test password";
+        owner.setPassword(encoder.encode(password));
+        userRepository.saveAndFlush(owner);
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(owner.getUsername(), null);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        var input = new AccountSecurityController.Input(null,null,password,null,null,null,null,true);
+        security.deleteLegacy(auth,input,request);
+        entityManager.flush();
+        entityManager.clear();
+        assertEquals(1,operations(shareId,false).path("totalElements").longValue());
+        assertEquals(0,jdbc.queryForObject("select count(*) from account where user_id=?",Integer.class,owner.getId()));
+    }
+
     @Autowired private AccountErasure erasure;
     @Test void erasureRetainsDisclosedHistory() throws Exception {
         expense("Shared memory");

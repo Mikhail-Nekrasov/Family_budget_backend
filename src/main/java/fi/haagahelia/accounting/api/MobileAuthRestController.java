@@ -1,5 +1,9 @@
 package fi.haagahelia.accounting.api;
 
+import java.util.UUID;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.RequestHeader;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -34,11 +38,26 @@ public class MobileAuthRestController {
     }
 
     @PostMapping("/token")
-    public ResponseEntity<TokenBody> issue(Authentication auth,HttpServletRequest request) {
-        String token=tokens.issue(auth.getName(),request.getHeader("X-Device-Name"));
+    public ResponseEntity<TokenBody> issue(Authentication auth, HttpServletRequest request,
+            @RequestHeader(value = "X-Installation-Id", required = false) UUID installation,
+            @CookieValue(value = "fb_install", required = false) String cookie) {
+        if (installation == null && cookie != null) {
+            try {
+                installation = UUID.fromString(cookie);
+            } catch (IllegalArgumentException ignored) {
+                // Replace a malformed cookie without blocking login.
+            }
+        }
+        if (installation == null) installation = UUID.randomUUID();
+        String token = tokens.issue(auth.getName(), request.getHeader("X-Device-Name"),
+                installation, (String) request.getSession().getAttribute("mobile"));
+        var marker = ResponseCookie.from("fb_install", installation.toString())
+                .path("/api/auth/mobile/token").secure(true).httpOnly(true).sameSite("Strict")
+                .maxAge(java.time.Duration.ofDays(31)).build();
         request.getSession().setAttribute("mobile",MobileRefreshTokenService.hash(token));
         request.getSession().setAttribute("revision",tokens.revision(auth.getName()));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("Set-Cookie", marker.toString())
                 .body(new TokenBody(token));
     }
 
