@@ -38,10 +38,11 @@ public class AccountSecurityController {
     public UUID recovery(@RequestBody Input input){
         return proofs.start(null,"reset",null,input.email());
     }
+    public record CodeRequest(String purpose, String email, String password, UUID id, String newPassword) {}
     @PostMapping("/security/code")
-    public UUID start(Authentication auth,@RequestBody Input input){
+    public UUID start(Authentication auth,@RequestBody CodeRequest input){
         if("newEmail".equals(input.purpose()))return proofs.resendNew(auth.getName(),input.id());
-        return proofs.start(auth.getName(),input.purpose(),input.password(),input.email());
+        return proofs.start(auth.getName(),input.purpose(),input.password(),input.email(),input.newPassword());
     }
     private UUID check(String name,String purpose,Input input){
         var result=proofs.verify(name,purpose,input.id(),input.code());

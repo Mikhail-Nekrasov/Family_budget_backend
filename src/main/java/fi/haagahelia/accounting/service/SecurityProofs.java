@@ -24,8 +24,10 @@ public class SecurityProofs {
     private final EntityManager em;
     private final SecureRandom rng=new SecureRandom();
 
-    public SecurityProofs(JdbcTemplate db,AuthLimits limits,RegistrationEmailSender mail,
+    private final PasswordPolicy policy;
+    public SecurityProofs(PasswordPolicy policy, JdbcTemplate db,AuthLimits limits,RegistrationEmailSender mail,
             EmailRegistrationService codes,UserRepository users,PasswordEncoder passwords,EntityManager em){
+        this.policy = policy;
         this.db=db;this.limits=limits;this.mail=mail;this.codes=codes;
         this.users=users;this.passwords=passwords;this.em=em;
     }
@@ -63,10 +65,17 @@ public class SecurityProofs {
     }
     @Transactional
     public UUID start(String name,String purpose,String password,String address) {
+        return start(name,purpose,password,address,null);
+    }
+
+
+
+    @Transactional
+    public UUID start(String name,String purpose,String password,String address,String next) {
         codes.requireCodeSecret();
         if(name==null){
             String email=codes.normalize(address);
-            limits.delivery(email);
+            limits.delivery(email, "reset");
             var user=users.findByVerifiedEmail(email);
             if(user==null) return UUID.randomUUID();
             user=locked(user.getUsername());
@@ -77,12 +86,17 @@ public class SecurityProofs {
         if(!Set.of("email","password","delete").contains(purpose))throw invalid();
         User user=locked(name);
         checkPassword(name, user, password);
+        if ("password".equals(purpose)) {
+            policy.validate(next);
+            if (passwords.matches(next, user.getPassword()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "REUSED_PASSWORD");
+        }
         if(purpose.equals("email")){
             String target=codes.normalize(address);
             if(users.existsByVerifiedEmail(target)) throw new ResponseStatusException(HttpStatus.CONFLICT,"EMAIL_USED");
             db.update("delete from auth_proof where account_id=? and purpose='newEmail'",user.getId());
         }
-        limits.delivery(user.getVerifiedEmail());
+        limits.delivery(user.getVerifiedEmail(), purpose);
         return issue(user,purpose,purpose.equals("email")?codes.normalize(address):user.getVerifiedEmail());
     }
     private UUID issue(User user,String purpose,String target){
@@ -102,7 +116,7 @@ public class SecurityProofs {
         User user=locked(name);
         var p=read(id,"newEmail",false);
         if(user.getId()!=p.userId()||p.version()!=user.getSecurityVersion())throw invalid();
-        limits.delivery(p.destination());
+        limits.delivery(p.destination(), "email");
         return issue(user,"newEmail",p.destination());
     }
     public record Proof(long userId,String destination,long version,String digest,int attempts){}
@@ -127,7 +141,7 @@ public class SecurityProofs {
             return null;
         }
         if(purpose.equals("email")){
-            limits.delivery(p.destination());
+            limits.delivery(p.destination(), "email");
             db.update("delete from auth_proof where id=?",id);
             return issue(user,"newEmail",p.destination());
         }

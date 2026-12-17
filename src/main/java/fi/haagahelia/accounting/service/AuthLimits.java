@@ -32,7 +32,8 @@ public class AuthLimits {
             }
         }
     }
-    public void delivery(String email) {
+    public void delivery(String address, String purpose) {
+        String email = purpose + ":" + address;
         String bucket=MobileRefreshTokenService.hash(email);
         locked("mail:"+email,()->{
             long now=System.currentTimeMillis();

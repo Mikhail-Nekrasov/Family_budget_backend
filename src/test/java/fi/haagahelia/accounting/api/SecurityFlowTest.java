@@ -97,6 +97,13 @@ class SecurityFlowTest {
         assertEquals(900,AuthLimits.delay(7));
         assertEquals(1800,AuthLimits.delay(8));
     }
+    @Test void separateMailLimits() {
+        for (String purpose : java.util.List.of("email","password","delete","reset","registration")) {
+            limits.delivery("separate@example.org",purpose);
+            assertEquals(429,assertThrows(ResponseStatusException.class,
+                () -> limits.delivery("separate@example.org",purpose)).getStatusCode().value());
+        }
+    }
     @Test void blockCommonPassword(){
         assertThrows(ResponseStatusException.class,()->registration.registerVerified("testCommon","password","password","test@example.org"));
     }
@@ -134,7 +141,9 @@ class SecurityFlowTest {
         var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
         var current=tokens.issue(auth.getName());
         assertThrows(ResponseStatusException.class,()->proofs.start(auth.getName(),"password","wrong",null));
-        var id=proofs.start(auth.getName(),"password",password,null);
+        assertThrows(ResponseStatusException.class, () -> proofs.start(auth.getName(),"password",password,null,"aaaaaaaa"));
+        verifyNoInteractions(mail);
+        var id=proofs.start(auth.getName(),"password",password,null,next);
         var proof=proofs.verify(auth.getName(),"password",id,delivered(email,id));
         var input=new AccountSecurityController.Input("password",null,next,id,null,proof,next,false);
         api.finish(auth,input,request(current));
