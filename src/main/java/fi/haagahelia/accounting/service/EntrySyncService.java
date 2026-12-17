@@ -211,7 +211,8 @@ public class EntrySyncService {
                     currentUser.getId(), "CATEGORY", categorySyncId, "Category is unavailable for synchronization"
                 ));
 
-                if (restoreVersion != null) {
+                if (existing == null) {
+                    if (restoreVersion == null) throw new IllegalStateException("Missing restore version");
                     var accounts = new AccountVersionChanges(account);
                     var response = entryService.createEntryFromRequest(new CreateEntryRequest(
                         normalized.title(), normalized.type(), normalized.amount(), normalized.dateTime(),

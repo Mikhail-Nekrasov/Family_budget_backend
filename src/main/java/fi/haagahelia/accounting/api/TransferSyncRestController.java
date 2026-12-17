@@ -23,7 +23,7 @@ import fi.haagahelia.accounting.repository.UserRepository;
 import fi.haagahelia.accounting.service.TransferSyncService;
 
 @RestController
-@RequestMapping("/api/sync/transfers")
+@RequestMapping("/api/sync/transfers/{commandId}")
 public class TransferSyncRestController {
 
     private final TransferSyncService transferSyncService;
@@ -37,7 +37,7 @@ public class TransferSyncRestController {
         this.userRepository = userRepository;
     }
 
-    @PostMapping("/{commandId}")
+    @PostMapping
     public ResponseEntity<String> createTransfer(
             @PathVariable("commandId") UUID commandId,
             @RequestBody SyncCreateTransferRequest request,
@@ -48,7 +48,7 @@ public class TransferSyncRestController {
         ));
     }
 
-    @PutMapping("/{commandId}")
+    @PutMapping
     public ResponseEntity<String> updateTransfer(
             @PathVariable("commandId") UUID commandId,
             @RequestBody SyncUpdateTransferRequest request,
@@ -58,7 +58,7 @@ public class TransferSyncRestController {
         ));
     }
 
-    @PostMapping("/{commandId}/delete")
+    @PostMapping("/delete")
     public ResponseEntity<String> deleteTransfer(
             @PathVariable("commandId") UUID commandId,
             @RequestBody SyncDeleteTransferRequest request,

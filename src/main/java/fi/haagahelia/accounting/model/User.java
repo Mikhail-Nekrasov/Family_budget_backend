@@ -29,6 +29,8 @@ public class User {
     @Column(unique = true)
     private String username;
     private String password;
+    private java.time.Instant registeredAt = java.time.Instant.now();
+    private long securityVersion;
 
     @Column(name = "verified_email", unique = true, length = 254)
     private String verifiedEmail;

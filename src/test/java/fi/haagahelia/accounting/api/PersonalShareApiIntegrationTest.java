@@ -19,6 +19,16 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
+    @Autowired private AccountErasure erasure;
+    @Test void erasureRetainsDisclosedHistory() throws Exception {
+        expense("Shared memory");
+        long shareId=open(true).path("id").longValue();
+        erasure.erase(userRepository.findById(owner.getId()).orElseThrow());
+        entityManager.flush(); entityManager.clear();
+        assertEquals(1,jdbc.queryForObject("select count(*) from group_disclosed_operation where not deleted and share_id=?",Integer.class,shareId));
+        assertEquals(0,jdbc.queryForObject("select count(*) from account where user_id=?",Integer.class,owner.getId()));
+        assertEquals(1,operations(shareId,false).path("totalElements").longValue());
+    }
     @Autowired private GroupService groups;
     @Autowired private SyncCommandService commands;
     @Autowired private PersonalShareService shares;

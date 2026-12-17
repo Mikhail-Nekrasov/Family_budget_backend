@@ -159,7 +159,7 @@ public class SyncCommandService {
         var maximum = java.time.Instant.parse("9999-12-31T23:59:59.999999Z");
         if (occurred.isBefore(minimum) || occurred.isAfter(maximum)
                 || (created != null && (created.isBefore(minimum) || created.isAfter(occurred)))
-                || (creation && !created.equals(occurred))) {
+                || (creation && !occurred.equals(created))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid creation or occurrence time for a single event");
         }
         return new fi.haagahelia.accounting.api.dto.TimedPersonalSyncRequest.EventTime(

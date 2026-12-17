@@ -124,7 +124,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         String participant = jdbc.queryForObject("SELECT details::text FROM sync_transfer_participant WHERE sync_id=? AND user_id=?",
             String.class, id, member.getId());
         JsonNode receiverView = json.readTree(participant);
-        assertEquals("Private bank name", receiverView.path("source").path("name").asText());
+        assertEquals("Private bank name", receiverView.path("source").path("name").asString());
         assertFalse(receiverView.path("canEdit").asBoolean());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM sync_transfer_participant WHERE sync_id=? AND user_id=?",
             Integer.class, id, nextMember.getId()));
@@ -154,7 +154,7 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
     @Test void privateApiCannotDeleteMixedTransferOnOtherGroupsAuthority() throws Exception {
         UUID id=UUID.randomUUID(); create(owner,UUID.randomUUID(),transfer(id,null,personal,communal,"10",null)).andExpect(status().isCreated());
-        long serverId=transferRepository.findBySyncId(id).orElseThrow().getId();
+        transferRepository.findBySyncId(id).orElseThrow();
         send(owner,post("/api/sync/transfers/"+UUID.randomUUID()+"/delete"),new fi.haagahelia.accounting.api.dto.SyncDeleteTransferRequest(id,0L)).andExpect(status().isNotFound());
         balance(personal,"90"); balance(communal,"110");
     }

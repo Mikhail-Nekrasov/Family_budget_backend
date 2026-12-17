@@ -94,7 +94,7 @@ public class CrossBudgetEntryMoveService {
     @Transactional
     public List<UUID> targets(Long groupId, UUID syncId, Instant date, User actor) {
         return targetOptions(groupId, syncId, date, actor).stream()
-            .filter(MoveTarget::availableOnDate).map(MoveTarget::accountSyncId).toList();
+            .filter(target -> java.util.Objects.requireNonNull(target).availableOnDate()).map(target -> java.util.Objects.requireNonNull(target).accountSyncId()).toList();
     }
 
     @Transactional

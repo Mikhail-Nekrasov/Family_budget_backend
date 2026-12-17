@@ -33,6 +33,26 @@ public class RegistrationEmailSender {
     }
 
     public void send(String email, String code, UUID challengeId) {
+        deliver(email,"Your Family Budget verification code","Your verification code is " + code + ". It expires in 10 minutes.",challengeId);
+    }
+
+    public void sendRecovery(String email,String code,UUID id) {
+        afterCommit(() -> send(email,code,id));
+    }
+    public void notifyChange(String email,String message) {
+        afterCommit(() -> deliver(email,"Family Budget security",message,UUID.randomUUID()));
+    }
+    private void afterCommit(Runnable send) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization(){
+                public void afterCommit(){ java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try {send.run();} catch(RuntimeException failure){
+                        org.slf4j.LoggerFactory.getLogger(RegistrationEmailSender.class).warn("Security message delivery failed");
+                    }
+                }); }
+            });
+    }
+    private void deliver(String email,String subject,String text,UUID challengeId) {
         if (apiKey.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is unavailable");
         }
@@ -43,8 +63,8 @@ public class RegistrationEmailSender {
                     .body(Map.of(
                             "from", from,
                             "to", List.of(email),
-                            "subject", "Your Family Budget verification code",
-                            "text", "Your verification code is " + code + ". It expires in 10 minutes."))
+                            "subject", subject,
+                            "text", text))
                     .retrieve().toBodilessEntity();
         } catch (RestClientException exception) {
             // Provider responses may include recipient details.

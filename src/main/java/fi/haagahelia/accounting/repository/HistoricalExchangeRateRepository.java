@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCallback;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -150,7 +151,8 @@ public class HistoricalExchangeRateRepository {
 
     @Transactional
     public void saveRateSeries(List<ExchangeRateQuote> rates, Instant fetchedAt) {
-        jdbcTemplate.batchUpdate("""
+        if (rates.isEmpty()) return;
+        jdbcTemplate.execute("""
             INSERT INTO historical_exchange_rate
                 (requested_date, currency_code, rate, rate_date, fetched_at)
             VALUES (?, ?, ?, ?, ?)
@@ -159,12 +161,22 @@ public class HistoricalExchangeRateRepository {
                           rate_date = EXCLUDED.rate_date,
                           fetched_at = EXCLUDED.fetched_at
             WHERE historical_exchange_rate.fetched_at <= EXCLUDED.fetched_at
-            """, rates, 500, (statement, quote) -> {
+            """, (PreparedStatementCallback<Void>) statement -> {
+            int pending = 0;
+            for (ExchangeRateQuote quote : rates) {
                 statement.setDate(1, Date.valueOf(quote.rateDate()));
                 statement.setString(2, quote.currencyCode());
                 statement.setBigDecimal(3, quote.rate());
                 statement.setDate(4, Date.valueOf(quote.rateDate()));
                 statement.setTimestamp(5, Timestamp.from(fetchedAt));
-            });
+                statement.addBatch();
+                if (++pending == 500) {
+                    statement.executeBatch();
+                    pending = 0;
+                }
+            }
+            if (pending > 0) statement.executeBatch();
+            return null;
+        });
     }
 }

@@ -1,7 +1,6 @@
 package fi.haagahelia.accounting.web;
 
 import fi.haagahelia.accounting.model.Account;
-import fi.haagahelia.accounting.model.Transfer;
 import fi.haagahelia.accounting.model.User;
 import fi.haagahelia.accounting.repository.AccountRepository;
 import fi.haagahelia.accounting.repository.TransferRepository;

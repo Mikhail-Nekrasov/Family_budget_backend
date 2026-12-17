@@ -1,0 +1,68 @@
+{
+  "properties": [
+    {
+      "name": "budget.app-store.app-apple-id",
+      "type": "java.lang.Long"
+    },
+    {
+      "name": "budget.app-store.bundle-id",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.environment",
+      "type": "com.apple.itunes.storekit.model.Environment"
+    },
+    {
+      "name": "budget.app-store.group-product-id",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.issuer-id",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.key-id",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.notifications-enabled",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.app-store.private-key-base64",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.reconciliation-enabled",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.app-store.root-certificate-base64",
+      "type": "java.lang.String"
+    },
+    {
+      "name": "budget.app-store.status-refresh-enabled",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.app-store.verification-enabled",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.groups.subscription-enforced",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.security.breach-check",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "budget.security.legacy-registration",
+      "type": "java.lang.Boolean"
+    },
+    {
+      "name": "sync.download.cleanup.enabled",
+      "type": "java.lang.Boolean"
+    }
+  ]
+}

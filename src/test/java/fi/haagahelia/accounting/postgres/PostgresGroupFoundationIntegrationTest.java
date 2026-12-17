@@ -74,7 +74,7 @@ class PostgresGroupFoundationIntegrationTest {
         var personal = accounts.saveAndFlush(new Account("Mine", new BigDecimal("20"), "", owner));
         var shared = accounts.saveAndFlush(Account.forGroup("Family cash", new BigDecimal("30"), "", group));
         assertEquals(Set.of(personal.getSyncId()), accounts.findByUser(owner).stream()
-            .map(Account::getSyncId).collect(java.util.stream.Collectors.toSet()));
+            .map(account -> java.util.Objects.requireNonNull(account).getSyncId()).collect(java.util.stream.Collectors.toSet()));
         assertEquals(shared.getSyncId(), accounts.findGroupAccounts(group.getId()).get(0).getSyncId());
         assertEquals(0, jdbc.queryForObject("""
             SELECT count(*) FROM sync_personal_entity

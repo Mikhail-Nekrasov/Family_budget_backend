@@ -1,0 +1,134 @@
+package fi.haagahelia.accounting.api;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.server.ResponseStatusException;
+import fi.haagahelia.accounting.service.*;
+
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+@SpringBootTest(properties="REGISTRATION_CODE_SECRET=test-email-code-secret-at-least-32-bytes")
+@ActiveProfiles("test")
+class SecurityFlowTest {
+    @Autowired AccountSecurityController api;
+    @Autowired RegistrationService registration;
+    @Autowired MobileRefreshTokenService tokens;
+    @Autowired SecurityProofs proofs;
+    @Autowired AuthLimits limits;
+    @MockitoBean RegistrationEmailSender mail;
+
+    @Test void recoveryIsSingleUseAndRevokesDevices(){
+        var email="recover@example.org";
+        var user=registration.registerVerified("recoverme","original test value","original test value",email);
+        var device=tokens.issue(user.getUsername());
+        UUID id=proofs.start(null,"reset",null,email);
+        var code=ArgumentCaptor.forClass(String.class);
+        verify(mail).sendRecovery(eq(email),code.capture(),eq(id));
+        UUID proof=proofs.verify(null,"reset",id,code.getValue());
+        String password="Changed secret value";
+        var input=new AccountSecurityController.Input("reset",null,password,id,null,proof,password,false);
+        api.finishRecovery(input);
+        assertThrows(ResponseStatusException.class,()->api.finishRecovery(input));
+        assertThrows(ResponseStatusException.class,()->tokens.resolveUsername(device));
+    }
+    @Test void rateLimitsAndUnknownAddresses(){
+        assertNotNull(proofs.start(null,"reset",null,"missing@example.org"));
+        verifyNoInteractions(mail);
+        for(int i=1;i<=4;i++)assertEquals(0,limits.attempt("user:limits",true));
+        assertEquals(60,limits.attempt("user:limits",true));
+        assertEquals(300,AuthLimits.delay(6));
+        assertEquals(900,AuthLimits.delay(7));
+        assertEquals(1800,AuthLimits.delay(8));
+    }
+    @Test void blockCommonPassword(){
+        assertThrows(ResponseStatusException.class,()->registration.registerVerified("testCommon","password","password","test@example.org"));
+    }
+    @Autowired fi.haagahelia.accounting.repository.UserRepository users;
+
+    private String delivered(String email, UUID id){
+        var code=ArgumentCaptor.forClass(String.class);
+        verify(mail).send(eq(email),code.capture(),eq(id));
+        return code.getValue();
+    }
+    private org.springframework.mock.web.MockHttpServletRequest request(String token){
+        var request=new org.springframework.mock.web.MockHttpServletRequest();
+        request.getSession().setAttribute("mobile",MobileRefreshTokenService.hash(token));
+        return request;
+    }
+    @Test void emailChangeNeedsTwoProofsAndKeepsOnlyCurrentDevice(){
+        String old="current@example.org", target="target@example.org", password="old user password";
+        var user=registration.registerVerified("changeEmail",password,password,old);
+        var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
+        String current=tokens.issue(auth.getName()),other=tokens.issue(auth.getName());
+        var first=proofs.start(auth.getName(),"email",password,target);
+        var second=proofs.verify(auth.getName(),"email",first,delivered(old,first));
+        assertNull(users.findByVerifiedEmail(target));
+        UUID proof=proofs.verify(auth.getName(),"newEmail",second,delivered(target,second));
+        var input=new AccountSecurityController.Input("newEmail",null,null,second,null,proof,null,false);
+        api.finish(auth,input,request(current));
+        assertNull(users.findByVerifiedEmail(old));
+        assertEquals(user.getId(),users.findByVerifiedEmail(target).getId());
+        assertEquals(auth.getName(),tokens.resolveUsername(current));
+        assertThrows(ResponseStatusException.class,()->tokens.resolveUsername(other));
+    }
+    @Test void passwordChangeRequiresProofAndCannotBeReplayed(){
+        String email="pwd@example.org",password="existing test password",next="better long password";
+        var user=registration.registerVerified("changePassword",password,password,email);
+        var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
+        var current=tokens.issue(auth.getName());
+        assertThrows(ResponseStatusException.class,()->proofs.start(auth.getName(),"password","wrong",null));
+        var id=proofs.start(auth.getName(),"password",password,null);
+        var proof=proofs.verify(auth.getName(),"password",id,delivered(email,id));
+        var input=new AccountSecurityController.Input("password",null,next,id,null,proof,next,false);
+        api.finish(auth,input,request(current));
+        assertThrows(ResponseStatusException.class,()->api.finish(auth,input,request(current)));
+        assertEquals(auth.getName(),tokens.resolveUsername(current));
+    }
+    @Autowired org.springframework.test.web.servlet.MockMvc mvc;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
+
+    @Test void emailAndNameShareLoginLimits() throws Exception {
+        registration.registerVerified("mixedLogin","strong sample password","strong sample password","mixed@example.org");
+        for(int i=1;i<=4;i++) mvc.perform(post("/api/auth/login").with(csrf())
+                .param("username","mixedLogin").param("password","bad")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/email/login").with(csrf()).contentType("application/json")
+                .content("{\"email\":\"mixed@example.org\",\"password\":\"bad\"}"))
+            .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.retryAfter").value(60));
+    }
+
+    private org.springframework.mock.web.MockHttpSession device(String name) throws Exception {
+        var result=mvc.perform(post("/api/auth/login").with(csrf())
+                .param("username",name).param("password","strong sample password"))
+                .andExpect(status().isOk()).andReturn();
+        var session=(org.springframework.mock.web.MockHttpSession)result.getRequest().getSession(false);
+        mvc.perform(post("/api/auth/mobile/token").session(session).with(csrf())
+                .header("X-Device-Name","iPhone")).andExpect(status().isOk());
+        return session;
+    }
+
+    @Test void endingOneDeviceAlsoRevokesItsHttpSession() throws Exception {
+        registration.registerVerified("deviceTest","strong sample password","strong sample password","devices@example.org");
+        var first=device("deviceTest");
+        var second=device("deviceTest");
+        var response=mvc.perform(get("/api/auth/security").session(second))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var devices=json.readTree(response.getContentAsString()).path("devices");
+        assertEquals(2,devices.size());
+        for(var row:devices)if(!row.path("current").asBoolean()){
+            mvc.perform(post("/api/auth/security/revoke").session(second).with(csrf())
+                .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("id",row.path("id").asString()))))
+                .andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/auth/me").session(first)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").session(second)).andExpect(status().isOk());
+    }
+}

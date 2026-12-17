@@ -92,13 +92,13 @@ public class GroupFinanceService {
         return value == null ? "" : value.strip();
     }
     private static void amount(BigDecimal value, Account account, boolean positive) {
-        if (value == null || (positive && value.signum() <= 0)) fail(HttpStatus.BAD_REQUEST, "Invalid amount");
+        if (value == null || (positive && value.signum() <= 0)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid amount");
         BigDecimal normalized = value.stripTrailingZeros();
         if (normalized.scale() > AmountPrecision.fractionDigits(account)
                 || normalized.precision() - normalized.scale() > 36) fail(HttpStatus.BAD_REQUEST, "Amount exceeds the currency precision or supported range");
     }
     private static void version(Long expected, Long actual, Object state) {
-        if (expected == null || expected < 0) fail(HttpStatus.BAD_REQUEST, "Expected version is required");
+        if (expected == null || expected < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected version is required");
         if (!expected.equals(actual)) throw new GroupVersionConflictException(state);
     }
     private static void newIdentity(UUID syncId, Long version) {
@@ -171,7 +171,7 @@ public class GroupFinanceService {
         account.setName(text(request.name(), "Account name", true));
         account.setDescription(text(request.description(), "Description", false));
         String currency = request.currencyCode();
-        if (currency == null || !currency.matches("[A-Z]{3}")) fail(HttpStatus.BAD_REQUEST, "A three-letter currency code is required");
+        if (currency == null || !currency.matches("[A-Z]{3}")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A three-letter currency code is required");
         try {
             int digits = Currency.getInstance(currency).getDefaultFractionDigits();
             if (digits < 0 || digits > 2) fail(HttpStatus.BAD_REQUEST, "Unsupported currency precision");
@@ -267,7 +267,7 @@ public class GroupFinanceService {
         return execute(groupId, commandId, "ADJUST_BALANCE", id, request, actor, 200, () -> {
             BudgetGroup group = group(groupId, actor, true); manager(group, actor);
             EditableAccount loaded = editableAccount(groupId, id, request.expectedVersion(), true);
-            Account account = loaded.entity(); AccountState before = state(account);
+            Account account = loaded.entity();
             String reason = text(request.reason(), "Balance adjustment reason", true); amount(request.balance(), account, false);
             Object balanceBefore = new BalanceState(id, account.getAmount(), reason);
             account.setAmount(request.balance()); accounts.flush();
@@ -358,7 +358,7 @@ public class GroupFinanceService {
         BigDecimal target = request.targetAmount();
         if (target == null && from.getCurrencyCode().equals(to.getCurrencyCode())) target = request.amount();
         amount(target, to, true);
-        if (from.getCurrencyCode().equals(to.getCurrencyCode()) && target.compareTo(request.amount()) != 0) fail(HttpStatus.BAD_REQUEST, "Same-currency transfer amounts must match");
+        if (from.getCurrencyCode().equals(to.getCurrencyCode()) && target != null && target.compareTo(request.amount()) != 0) fail(HttpStatus.BAD_REQUEST, "Same-currency transfer amounts must match");
     }
     @Transactional
     public CompletedCommand createTransfer(Long groupId, UUID commandId, TransferWrite request, User actor) {

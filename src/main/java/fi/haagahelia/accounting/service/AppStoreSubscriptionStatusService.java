@@ -75,7 +75,7 @@ public class AppStoreSubscriptionStatusService {
                 throw unavailable();
             }
             var matches = response.getData().stream()
-                .flatMap(group -> Stream.ofNullable(group.getLastTransactions()).flatMap(java.util.Collection::stream))
+                .flatMap(group -> Stream.ofNullable(group.getLastTransactions()).flatMap(transactions -> java.util.Objects.requireNonNull(transactions).stream()))
                 .filter(item -> originalId.equals(item.getOriginalTransactionId()))
                 .toList();
             if (matches.size() != 1) {

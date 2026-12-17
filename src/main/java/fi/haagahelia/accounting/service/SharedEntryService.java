@@ -95,7 +95,7 @@ public class SharedEntryService {
         return result;
     }
     private static String categoryAppearance(JsonNode preferences, Category category, String field) {
-        return category == null ? null : preferences.path("category:" + category.getSyncId() + ":" + field).asText(null);
+        return category == null ? null : preferences.path("category:" + category.getSyncId() + ":" + field).asString(null);
     }
 
     private Category category(Scope scope,Long shareId,Long id,String key,EntryType type,User actor) {
@@ -185,7 +185,7 @@ public class SharedEntryService {
         return before;
     }
     private void version(Long requested,Operation current) {
-        if(requested==null || requested<0) fail(HttpStatus.BAD_REQUEST,"A non-negative expected version is required");
+        if(requested==null || requested<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A non-negative expected version is required");
         if(!requested.equals(current.sourceVersion())) throw new GroupVersionConflictException(current,current.deleted());
     }
     private Entry existing(UUID syncId,Scope scope) {
@@ -228,8 +228,8 @@ public class SharedEntryService {
             validate(request,scope.account(),false); version(request.expectedVersion(),before);
             if(request.syncId()!=null && !syncId.equals(request.syncId())) fail(HttpStatus.BAD_REQUEST,"Sync ID cannot be changed");
             Entry entry=existing(syncId,scope); boolean restored=entry==null;
-            if(restored) entry=restore(syncId,request.expectedVersion(),scope);
-            if(!restored) adjust(scope.account(),signed(entry.getType(),entry.getAmount()).negate());
+            if(entry == null) entry=restore(syncId,request.expectedVersion(),scope);
+            else adjust(scope.account(),signed(entry.getType(),entry.getAmount()).negate());
             apply(entry,request,before,scope,shareId,actor); adjust(scope.account(),signed(entry.getType(),entry.getAmount()));
             if(restored) entries.saveAndFlush(entry); else entries.flush();
             if(restored) recovery.finishFinancialRestore(scope.account().getUser().getId(),"ENTRY",syncId,request.expectedVersion()+1,entry);

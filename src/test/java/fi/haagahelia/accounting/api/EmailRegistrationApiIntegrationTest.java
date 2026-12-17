@@ -81,7 +81,7 @@ class EmailRegistrationApiIntegrationTest {
         Challenge challenge = issue(email);
         var verificationBody = Map.of("email", email, "challengeId", challenge.id(), "code", challenge.code());
         var verified = send("/verify", verificationBody).andExpect(status().isOk()).andReturn().getResponse();
-        String token = json.readTree(verified.getContentAsString()).get("verificationToken").asText();
+        String token = json.readTree(verified.getContentAsString()).get("verificationToken").asString();
         assertNull(users.findByUsername(username));
         send("/verify", verificationBody).andExpect(status().isBadRequest());
         confirm(email, challenge.id(), challenge.code(), username).andExpect(status().isBadRequest());
@@ -104,7 +104,7 @@ class EmailRegistrationApiIntegrationTest {
     private Challenge issue(String email) throws Exception {
         var response = send("/code", Map.of("email", email)).andExpect(status().isAccepted())
                 .andReturn().getResponse();
-        UUID id = UUID.fromString(json.readTree(response.getContentAsString()).get("challengeId").asText());
+        UUID id = UUID.fromString(json.readTree(response.getContentAsString()).get("challengeId").asString());
         ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
         verify(sender).send(eq(email), code.capture(), eq(id));
         return new Challenge(id, code.getValue());

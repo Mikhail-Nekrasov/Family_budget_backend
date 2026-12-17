@@ -16,15 +16,19 @@ import fi.haagahelia.accounting.repository.UserRepository;
 @Service
 public class RegistrationService {
 
+    private final PasswordPolicy policy;
+    @org.springframework.beans.factory.annotation.Value("${budget.security.legacy-registration:false}") private boolean legacy;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final RegistrationCategoryService registrationCategories;
 
-    public RegistrationService(UserRepository userRepository,
+    public RegistrationService(PasswordPolicy policy,
+            UserRepository userRepository,
                                RoleRepository roleRepository,
                                PasswordEncoder passwordEncoder,
                                RegistrationCategoryService registrationCategories) {
+        this.policy = policy;
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
@@ -35,6 +39,7 @@ public class RegistrationService {
     public User register(String username,
                          String password,
                          String passwordConfirm) {
+        if (!legacy) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Verified email required");
         return registerVerified(username, password, passwordConfirm, null);
     }
 
@@ -69,6 +74,11 @@ public class RegistrationService {
             );
         }
 
+        if (verifiedEmail != null) {
+            if (username.contains("@") || !username.equals(username.strip()) || username.length()>255)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_USERNAME");
+            policy.validate(password);
+        }
         if (userRepository.findByUsername(username) != null) {
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,

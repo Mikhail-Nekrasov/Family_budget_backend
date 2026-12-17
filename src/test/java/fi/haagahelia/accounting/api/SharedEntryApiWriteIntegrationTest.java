@@ -12,7 +12,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import fi.haagahelia.accounting.api.dto.SharedEntryDtos.Write;
@@ -28,7 +27,6 @@ class SharedEntryApiWriteIntegrationTest extends AbstractGroupApiIntegrationTest
     @Autowired private PersonalShareService shares;
     @Autowired private GroupOperationPermissionService permissions;
     @Autowired private JsonMapper json;
-    @Autowired private JdbcTemplate jdbc;
     private BudgetGroup group;
     private User manager;
     private User member;

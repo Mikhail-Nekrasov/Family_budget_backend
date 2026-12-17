@@ -20,6 +20,10 @@ public class MobileRefreshToken {
 
     @Column(nullable = false)
     private Instant expiresAt;
+    @lombok.Getter private java.util.UUID deviceId = java.util.UUID.randomUUID();
+    @lombok.Getter @lombok.Setter private String deviceName = "Mobile";
+    @lombok.Getter private Instant lastSeen = Instant.now();
+    public void touch(Instant now) { lastSeen = now; expiresAt = now.plus(java.time.Duration.ofDays(30)); }
 
     protected MobileRefreshToken() {
     }

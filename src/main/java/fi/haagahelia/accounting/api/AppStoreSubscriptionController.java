@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,6 +24,7 @@ import fi.haagahelia.accounting.service.AppStoreSubscriptionStatusService;
 import fi.haagahelia.accounting.service.GroupSubscriptionPolicy;
 
 @RestController
+@RequestMapping("/api/subscriptions")
 public class AppStoreSubscriptionController {
     private final UserRepository users;
     private final AppStoreAccountTokenService tokens;
@@ -40,25 +42,25 @@ public class AppStoreSubscriptionController {
         this.groupAccess = groupAccess;
     }
 
-    @GetMapping("/api/subscriptions/group-access")
+    @GetMapping("/group-access")
     public ResponseEntity<GroupSubscriptionAccess> groupAccess(Authentication authentication) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(groupAccess.access(currentUser(authentication).getId()));
     }
 
-    @PostMapping("/api/subscriptions/apple/account-token")
+    @PostMapping("/apple/account-token")
     public ResponseEntity<AccountToken> accountToken(Authentication authentication) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new AccountToken(tokens.getOrCreate(currentUser(authentication).getId())));
     }
 
-    @PostMapping("/api/subscriptions/apple/transactions")
+    @PostMapping("/apple/transactions")
     public ResponseEntity<Void> registerTransaction(Authentication authentication, @RequestBody SignedTransaction transaction) {
         purchases.register(currentUser(authentication).getId(), transaction.signedTransaction());
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/api/subscriptions/apple/transactions/{originalId}/refresh")
+    @PostMapping("/apple/transactions/{originalId}/refresh")
     public ResponseEntity<SubscriptionStatus> refresh(Authentication authentication, @PathVariable String originalId) {
         var expiry = statuses.refresh(currentUser(authentication).getId(), originalId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SubscriptionStatus(expiry));

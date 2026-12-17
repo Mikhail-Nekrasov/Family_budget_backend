@@ -46,7 +46,7 @@ public class GroupDeletionRecoveryService {
         return jdbc.queryForObject("SELECT count(*) FROM group_deleted_entity WHERE entity_type=? AND sync_id=?", Long.class, type, syncId) > 0;
     }
     public Deleted deletedOperation(Long groupId, String type, Long id, Long expectedVersion, boolean editing) {
-        if (expectedVersion == null || expectedVersion < 0) fail(HttpStatus.BAD_REQUEST, "Expected version is required");
+        if (expectedVersion == null || expectedVersion < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected version is required");
         Row row = row(groupId, type, id);
         var event = journal.findFirstByGroup_IdAndActionAndEntityIdOrderByIdDesc(groupId, type + "_DELETE", id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.GONE, "Deleted operation has no reliable financial history"));
@@ -62,7 +62,7 @@ public class GroupDeletionRecoveryService {
     }
     public Deleted deletedMetadata(Long groupId, String type, Long id, Long expectedVersion, boolean editing) {
         if (!Set.of("ACCOUNT", "CATEGORY").contains(type)) throw new IllegalArgumentException("Metadata type is required");
-        if (expectedVersion == null || expectedVersion < 0) fail(HttpStatus.BAD_REQUEST, "Expected version is required");
+        if (expectedVersion == null || expectedVersion < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected version is required");
         Row row = row(groupId, type, id);
         JsonNode node = json.readTree(row.snapshot());
         JsonNode state;

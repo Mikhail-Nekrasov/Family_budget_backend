@@ -168,7 +168,8 @@ public class TransferSyncService {
                 }
                 Account from = requireAccount(normalized.fromAccountSyncId(), currentUser, "Source", eventTime);
                 Account to = requireAccount(normalized.toAccountSyncId(), currentUser, "Destination", eventTime);
-                if (restoreVersion != null) {
+                if (transfer == null) {
+                    if (restoreVersion == null) throw new IllegalStateException("Missing restore version");
                     if (from.getArchivedAt() != null || to.getArchivedAt() != null) {
                         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Restored transfer accounts must be active");
                     }

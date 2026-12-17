@@ -58,11 +58,11 @@ public class GroupMetadataService {
             new Command(groupId, targetId == null ? 0L : targetId, request), status, write);
     }
     private static void version(Long expected, Long actual, Object current) {
-        if (expected == null || expected < 0) fail(HttpStatus.BAD_REQUEST, "Expected version is required");
+        if (expected == null || expected < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected version is required");
         if (!expected.equals(actual)) throw new GroupVersionConflictException(current);
     }
     private static String name(String value) {
-        if (value == null || value.isBlank() || value.length() > 255) fail(HttpStatus.BAD_REQUEST, "Name must contain 1 to 255 characters");
+        if (value == null || value.isBlank() || value.length() > 255) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Name must contain 1 to 255 characters");
         return value.strip();
     }
     private static void appearance(String color, String icon) {

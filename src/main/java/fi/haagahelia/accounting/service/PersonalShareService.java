@@ -1,6 +1,5 @@
 package fi.haagahelia.accounting.service;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -124,7 +123,7 @@ public class PersonalShareService {
         BudgetGroup currentGroup = group(groupId, actor, true, true);
         Share before = share(groupId, shareId);
         if (!before.ownerId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN, "Only the account owner can change balance visibility");
-        if (visible == null) fail(HttpStatus.BAD_REQUEST, "Balance visibility is required");
+        if (visible == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Balance visibility is required");
         if (!before.active()) fail(HttpStatus.CONFLICT, "Account access is closed");
         if (visible) subscription.requireWritable(currentGroup);
         updateBalanceVisibility(groupId, shareId, visible);
@@ -217,9 +216,9 @@ public class PersonalShareService {
             if (categorySyncId != null && !categorySyncId.isNull()) {
                 String prefix = "category:" + categorySyncId.asString() + ":";
                 if (result.path("categoryIconKey").isMissingNode() || result.path("categoryIconKey").isNull())
-                    result.put("categoryIconKey", appearance.path(prefix + "icon").asText(null));
+                    result.put("categoryIconKey", appearance.path(prefix + "icon").asString(null));
                 if (result.path("categoryColor").isMissingNode() || result.path("categoryColor").isNull())
-                    result.put("categoryColor", appearance.path(prefix + "color").asText(null));
+                    result.put("categoryColor", appearance.path(prefix + "color").asString(null));
             }
         }
         return result;

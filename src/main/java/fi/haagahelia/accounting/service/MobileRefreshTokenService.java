@@ -22,17 +22,36 @@ import fi.haagahelia.accounting.repository.UserRepository;
 @Service
 public class MobileRefreshTokenService {
 
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+    @Transactional
+    public boolean active(String hash,Long user,Instant now){
+        var token=tokens.findById(hash).orElse(null);
+        if(token==null || !token.getUserId().equals(user) || !token.getExpiresAt().isAfter(now)) return false;
+        if(token.getLastSeen().isBefore(now.minusSeconds(60))) token.touch(now);
+        return true;
+    }
+    public boolean erased(String raw){
+        return validFormat(raw) && !db.queryForList("select digest from erased_device where digest=?",hash(raw)).isEmpty();
+    }
+    public long revision(String name){return users.findByUsername(name).getSecurityVersion();}
+
     private final SecureRandom random = new SecureRandom();
     private final MobileRefreshTokenRepository tokens;
     private final UserRepository users;
 
-    public MobileRefreshTokenService(MobileRefreshTokenRepository tokens, UserRepository users) {
+    public MobileRefreshTokenService(org.springframework.jdbc.core.JdbcTemplate db,
+            MobileRefreshTokenRepository tokens, UserRepository users) {
+        this.db = db;
         this.tokens = tokens;
         this.users = users;
     }
 
     @Transactional
     public String issue(String username) {
+        return issue(username,"Mobile");
+    }
+    @Transactional
+    public String issue(String username,String device) {
         User user = users.findByUsername(username);
         if (user == null) throw invalidToken();
         Instant now = Instant.now();
@@ -41,7 +60,9 @@ public class MobileRefreshTokenService {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        tokens.save(new MobileRefreshToken(hash(token), user.getId(), now.plus(Duration.ofDays(30))));
+        var stored=new MobileRefreshToken(hash(token), user.getId(), now.plus(Duration.ofDays(30)));
+        if(device!=null && !device.isBlank() && device.length()<=100) stored.setDeviceName(device);
+        tokens.save(stored);
         return token;
     }
 
@@ -51,7 +72,7 @@ public class MobileRefreshTokenService {
         return tokens.findById(hash(token))
                 .filter(stored -> stored.getExpiresAt().isAfter(Instant.now()))
                 .flatMap(stored -> users.findById(stored.getUserId()))
-                .map(User::getUsername)
+                .map(user -> java.util.Objects.requireNonNull(user).getUsername())
                 .orElseThrow(MobileRefreshTokenService::invalidToken);
     }
 
@@ -60,7 +81,7 @@ public class MobileRefreshTokenService {
         if (validFormat(token)) tokens.revoke(hash(token));
     }
 
-    private static boolean validFormat(String token) {
+    public static boolean validFormat(String token) {
         return token != null && token.length() == 43 && token.matches("[A-Za-z0-9_-]+");
     }
 
@@ -68,10 +89,10 @@ public class MobileRefreshTokenService {
         return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired mobile token");
     }
 
-    private static String hash(String token) {
+    public static String hash(String token) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(token.getBytes(StandardCharsets.US_ASCII)));
+                    .digest(token.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException(exception);
         }

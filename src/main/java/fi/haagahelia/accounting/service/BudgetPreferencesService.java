@@ -142,8 +142,8 @@ public class BudgetPreferencesService {
     private boolean validAppearance(String entity, String field, JsonNode value) {
         if (!"account".equals(entity) && !"category".equals(entity)) return false;
         return switch (field) {
-            case "color" -> value.isNull() || (value.isTextual() && value.asString().matches("#[0-9A-F]{6}"));
-            case "icon" -> "category".equals(entity) && value.isTextual()
+            case "color" -> value.isNull() || (value.isString() && value.asString().matches("#[0-9A-F]{6}"));
+            case "icon" -> "category".equals(entity) && value.isString()
                 && value.asString().matches("[A-Za-z0-9_-]{1,64}");
             case "hidden" -> "account".equals(entity) && value.isBoolean();
             default -> false;

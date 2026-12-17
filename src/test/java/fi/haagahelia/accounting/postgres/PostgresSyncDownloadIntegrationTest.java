@@ -101,10 +101,10 @@ class PostgresSyncDownloadIntegrationTest {
             assertEquals(38, page.items().size());
             assertTrue(page.items().stream().allMatch(item -> "CATEGORY".equals(item.entityType())));
             assertEquals(38L, page.items().stream()
-                .map(item -> item.data().get("defaultKey").asText()).distinct().count());
+                .map(item -> item.data().get("defaultKey").asString()).distinct().count());
             assertTrue(page.items().stream().anyMatch(item ->
-                "groceries".equals(item.data().get("defaultKey").asText())
-                    && "EXPENSE".equals(item.data().get("type").asText())
+                "groceries".equals(item.data().get("defaultKey").asString())
+                    && "EXPENSE".equals(item.data().get("type").asString())
             ));
             assertNull(categories.findById(category.getCategory_id()).orElseThrow().getDefaultKey());
             assertNull(page.nextAfter());

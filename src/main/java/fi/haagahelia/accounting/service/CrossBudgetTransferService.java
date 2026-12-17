@@ -5,7 +5,6 @@ import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
 import jakarta.persistence.EntityManager;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,16 +24,15 @@ import tools.jackson.databind.json.JsonMapper;
 public class CrossBudgetTransferService {
     private final CrossBudgetAccessService access;
     private final TransferRepository transfers;
-    private final AccountRepository accounts;
     private final UserRepository users;
     private final GroupAuditEventRepository journal;
     private final SyncCommandService commands;
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
     private final EntityManager em;
-    public CrossBudgetTransferService(CrossBudgetAccessService access,TransferRepository transfers,AccountRepository accounts,
+    public CrossBudgetTransferService(CrossBudgetAccessService access,TransferRepository transfers,
             UserRepository users,GroupAuditEventRepository journal,SyncCommandService commands,JdbcTemplate jdbc,JsonMapper json,EntityManager em) {
-        this.access=access; this.transfers=transfers; this.accounts=accounts; this.users=users; this.journal=journal;
+        this.access=access; this.transfers=transfers; this.users=users; this.journal=journal;
         this.commands=commands; this.jdbc=jdbc; this.json=json; this.em=em;
     }
     private static void fail(HttpStatus status,String message) { throw new ResponseStatusException(status,message); }
@@ -103,12 +101,18 @@ public class CrossBudgetTransferService {
                 data.path(outgoing?"amount":"targetAmount").decimalValue(),(Boolean)row.get("active"),(Boolean)row.get("deleted"),outgoing?Direction.OUTGOING:Direction.INCOMING));
             long current=((Number)row.get("last_event_id")).longValue(); if(current>revision) { revision=current; common=data; }
         }
-        if(legs.isEmpty()) fail(HttpStatus.NOT_FOUND,"Transfer is not disclosed to this group");
+        if (legs.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Transfer is not disclosed to this group");
         boolean groupSide=CrossBudgetAccessService.ownedGroup(t.getFromAccount(),groupId)||CrossBudgetAccessService.ownedGroup(t.getToAccount(),groupId);
-        return new TransferView(t.getSyncId(),version(loaded,groupId),groupSide?t.getCreatedBy()==null?null:t.getCreatedBy().getId():number(common,"createdByUserId"),
-            groupSide?t.getRecordedAt():instant(common,"recordedAt"),groupSide?t.getDateTime():LocalDateTime.parse(common.path("dateTime").asString()),
-            groupSide?t.getDescription():common.path("description").isNull()?null:common.path("description").asString(),legs,
-            groupSide?loaded.deleted():legs.stream().allMatch(Leg::deleted));
+        if (groupSide) {
+            return new TransferView(t.getSyncId(), version(loaded, groupId),
+                t.getCreatedBy() == null ? null : t.getCreatedBy().getId(),
+                t.getRecordedAt(), t.getDateTime(), t.getDescription(), legs, loaded.deleted());
+        }
+        if (common == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Transfer is not disclosed to this group");
+        return new TransferView(t.getSyncId(), version(loaded, groupId), number(common, "createdByUserId"),
+            instant(common, "recordedAt"), LocalDateTime.parse(common.path("dateTime").asString()),
+            common.path("description").isNull() ? null : common.path("description").asString(), legs,
+            legs.stream().allMatch(leg -> java.util.Objects.requireNonNull(leg).deleted()));
     }
     private static Long number(JsonNode node,String key) { return node.path(key).isNull()||node.path(key).isMissingNode()?null:node.path(key).longValue(); }
     private static Instant instant(JsonNode node,String key) { return node.path(key).isNull()||node.path(key).isMissingNode()?null:Instant.parse(node.path(key).asString()); }
@@ -153,9 +157,9 @@ public class CrossBudgetTransferService {
                 }
             }
         }
-        if(legs.isEmpty()) fail(HttpStatus.NOT_FOUND,"Transfer is not disclosed to this group");
+        if (legs.isEmpty() || common == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Transfer is not disclosed to this group");
         return new TransferView(syncId,version,number(common,"createdByUserId"),instant(common,"recordedAt"),LocalDateTime.parse(common.path("dateTime").asString()),
-            common.path("description").isNull()?null:common.path("description").asString(),legs,groupSide||legs.stream().allMatch(Leg::deleted));
+            common.path("description").isNull()?null:common.path("description").asString(),legs,groupSide||legs.stream().allMatch(leg -> java.util.Objects.requireNonNull(leg).deleted()));
     }
     @Transactional(readOnly=true)
     public PageResponse<TransferView> list(Long groupId,User actor,boolean includeDeleted,int page,int size) {

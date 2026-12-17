@@ -34,10 +34,32 @@ import fi.haagahelia.accounting.service.UserDetailsServiceImpl;
 public class SecurityConfig {
 
     private final UserDetailsServiceImpl userDetailsService;
+    private final fi.haagahelia.accounting.repository.UserRepository users;
+    private final fi.haagahelia.accounting.service.AuthLimits limits;
+    private final fi.haagahelia.accounting.service.MobileRefreshTokenService tokens;
+
+    private void login(jakarta.servlet.http.HttpServletRequest request, String name) {
+        limits.success(name);
+        var session=request.getSession();
+        session.removeAttribute("mobile");
+        session.setAttribute("revision",users.findByUsername(name).getSecurityVersion());
+    }
+
+    private int failed(jakarta.servlet.http.HttpServletRequest request) {
+        String name=java.util.Objects.toString(request.getParameter("username"),"").trim();
+        return Math.max(limits.attempt("ip:"+request.getRemoteAddr(),true),limits.attempt("user:"+name,true));
+    }
+
     private final JsonMapper objectMapper;
 
-    public SecurityConfig(UserDetailsServiceImpl userDetailsService,
+    public SecurityConfig(fi.haagahelia.accounting.repository.UserRepository users,
+            fi.haagahelia.accounting.service.AuthLimits limits,
+            fi.haagahelia.accounting.service.MobileRefreshTokenService tokens,
+            UserDetailsServiceImpl userDetailsService,
                           JsonMapper objectMapper) {
+        this.users = users;
+        this.limits = limits;
+        this.tokens = tokens;
         this.userDetailsService = userDetailsService;
         this.objectMapper = objectMapper;
     }
@@ -74,6 +96,7 @@ public class SecurityConfig {
             throws Exception {
 
         http
+            .addFilterBefore(new SessionGuard(limits,users,tokens),org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
             .securityMatcher(
                 PathPatternRequestMatcher.withDefaults().matcher("/api/**")
             )
@@ -99,6 +122,7 @@ public class SecurityConfig {
                     "/api/auth/email/register/verify",
                     "/api/auth/email/register/complete",
                     "/api/auth/email/login",
+                    "/api/auth/recovery/**",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",
                     AppStoreNotificationController.PATH
@@ -127,20 +151,15 @@ public class SecurityConfig {
             .formLogin(login -> login
                 .loginPage("/login")
                 .loginProcessingUrl("/api/auth/login")
-                .successHandler((request, response, authentication) ->
-                    writeJson(
-                        response,
-                        200,
-                        new AuthResponse(authentication.getName())
-                    )
-                )
-                .failureHandler((request, response, exception) ->
-                    writeJson(
-                        response,
-                        401,
-                        new ApiError(401, "Invalid username or password")
-                    )
-                )
+                .successHandler((request,response,authentication)->{
+                    login(request,authentication.getName());
+                    writeJson(response,200,new AuthResponse(authentication.getName()));
+                })
+                .failureHandler((request,response,exception)->{
+                    int wait=failed(request);
+                    if(wait>0) SessionGuard.limited(response,wait);
+                    else writeJson(response,401,new ApiError(401,"Invalid username or password"));
+                })
             )
             .logout(logout -> logout
                 .logoutUrl("/api/auth/logout")
@@ -161,13 +180,15 @@ public class SecurityConfig {
             throws Exception {
 
         http
+            .addFilterBefore(new SessionGuard(limits,users,tokens),org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/register", "/css/**").permitAll()
                 .anyRequest().authenticated()
             )
             .formLogin(login -> login
                 .loginPage("/login")
-                .defaultSuccessUrl("/", true)
+                .successHandler((request,response,auth)->{login(request,auth.getName());response.sendRedirect("/");})
+                .failureHandler((request,response,ex)->{failed(request);response.sendRedirect("/login?error");})
                 .permitAll()
             )
             .logout(logout -> logout.permitAll());

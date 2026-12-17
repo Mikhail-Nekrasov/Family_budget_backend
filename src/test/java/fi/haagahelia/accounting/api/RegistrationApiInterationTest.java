@@ -90,7 +90,7 @@ class RegistrationApiIntegrationTest {
         assertEquals(7L, categories.stream()
             .filter(category -> category.getType() == EntryType.INCOME).count());
         assertTrue(categories.stream().allMatch(category -> category.getDefaultKey() != null));
-        assertEquals(38L, categories.stream().map(Category::getDefaultKey).distinct().count());
+        assertEquals(38L, categories.stream().map(category -> java.util.Objects.requireNonNull(category).getDefaultKey()).distinct().count());
     }
 
     @Test

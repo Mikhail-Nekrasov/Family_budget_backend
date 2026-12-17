@@ -43,10 +43,13 @@ public class EmailRegistrationService {
     private final RegistrationEmailSender sender;
     private final EntityManager entities;
     private final byte[] codeSecret;
+    private final AuthLimits limits;
 
-    public EmailRegistrationService(EmailRegistrationCodeRepository codes, UserRepository users,
+    public EmailRegistrationService(AuthLimits limits,
+            EmailRegistrationCodeRepository codes, UserRepository users,
             RegistrationService registrations, RegistrationEmailSender sender, EntityManager entities,
             @Value("${REGISTRATION_CODE_SECRET:}") String codeSecret) {
+        this.limits = limits;
         this.codes = codes;
         this.users = users;
         this.registrations = registrations;
@@ -62,6 +65,7 @@ public class EmailRegistrationService {
 
         Instant now = Instant.now();
         UUID challengeId = UUID.randomUUID();
+        limits.delivery(email);
         var existing = codes.findByEmail(email);
         if (existing.isPresent() && now.isBefore(existing.get().getIssuedAt().plus(RESEND_DELAY))) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Wait before requesting another code");
@@ -143,13 +147,13 @@ public class EmailRegistrationService {
         return user;
     }
 
-    private void requireCodeSecret() {
+    public void requireCodeSecret() {
         if (codeSecret.length < 32) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email registration is unavailable");
         }
     }
 
-    private byte[] hash(UUID challengeId, String code) {
+    public byte[] hash(UUID challengeId, String code) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(codeSecret, "HmacSHA256"));
@@ -159,7 +163,7 @@ public class EmailRegistrationService {
         }
     }
 
-    private String normalize(String address) {
+    public String normalize(String address) {
         if (address == null || address.length() > 254) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid email address");
         }

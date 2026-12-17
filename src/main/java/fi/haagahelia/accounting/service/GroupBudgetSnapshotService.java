@@ -17,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 import fi.haagahelia.accounting.api.dto.CrossBudgetDtos.TransferView;
 import fi.haagahelia.accounting.api.dto.GroupBudgetSnapshot;
 import fi.haagahelia.accounting.api.dto.GroupBudgetSnapshot.SharedHistory;
-import fi.haagahelia.accounting.api.dto.GroupFinanceDtos.AccountState;
 import fi.haagahelia.accounting.api.dto.PageResponse;
 import fi.haagahelia.accounting.model.User;
 import tools.jackson.databind.json.JsonMapper;
@@ -47,7 +46,7 @@ public class GroupBudgetSnapshotService {
         Instant capturedAt = Instant.now();
         var preference = groups.getDisplayPreference(groupId, actor);
         var accounts = finance.accounts(groupId, actor);
-        var ownedAccountKeys = accounts.stream().map(AccountState::syncId).collect(Collectors.toSet());
+        var ownedAccountKeys = accounts.stream().map(account -> java.util.Objects.requireNonNull(account).syncId()).collect(Collectors.toSet());
         var shared = personalShares.list(groupId, actor).stream()
             .map(share -> new SharedHistory(share,
                 allPages(page -> personalShares.operations(groupId, share.id(), actor, true, page, PAGE_SIZE))))

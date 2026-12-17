@@ -25,11 +25,14 @@ import fi.haagahelia.accounting.repository.UserRepository;
 @RestController
 public class EmailLoginController {
 
+    private final fi.haagahelia.accounting.service.AuthLimits limits;
     private final UserRepository users;
     private final DaoAuthenticationProvider authentication;
     private final HttpSessionSecurityContextRepository sessions = new HttpSessionSecurityContextRepository();
 
-    public EmailLoginController(UserRepository users, DaoAuthenticationProvider authentication) {
+    public EmailLoginController(fi.haagahelia.accounting.service.AuthLimits limits,
+            UserRepository users, DaoAuthenticationProvider authentication) {
+        this.limits = limits;
         this.users = users;
         this.authentication = authentication;
     }
@@ -39,6 +42,10 @@ public class EmailLoginController {
             HttpServletRequest request, HttpServletResponse response) {
         var user = body.email() == null || body.email().length() > 254
                 ? null : users.findByVerifiedEmail(body.email().strip().toLowerCase(Locale.ROOT));
+        String key = "user:"+(user==null ? String.valueOf(body.email()).strip().toLowerCase(Locale.ROOT) : user.getUsername());
+        String ip="ip:"+request.getRemoteAddr();
+        int wait=Math.max(limits.attempt(ip,false),limits.attempt(key,false));
+        if(wait>0) return limited(response,wait);
         try {
             var username = user == null ? UUID.randomUUID().toString() : user.getUsername();
             var principal = authentication.authenticate(
@@ -50,10 +57,20 @@ public class EmailLoginController {
             context.setAuthentication(principal);
             SecurityContextHolder.setContext(context);
             sessions.saveContext(context, request, response);
+            limits.success(username);
+            request.getSession().setAttribute("revision",user.getSecurityVersion());
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new AuthResponse(principal.getName()));
         } catch (AuthenticationException exception) {
+            wait=Math.max(limits.attempt(ip,true),limits.attempt(key,true));
+            if(wait>0) return limited(response,wait);
             throw invalidCredentials();
         }
+    }
+
+    private ResponseEntity<AuthResponse> limited(HttpServletResponse response,int wait) {
+        try { fi.haagahelia.accounting.web.SessionGuard.limited(response,wait); }
+        catch(java.io.IOException ex){throw new java.io.UncheckedIOException(ex);}
+        return null;
     }
 
     private ResponseStatusException invalidCredentials() {

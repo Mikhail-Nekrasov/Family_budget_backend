@@ -34,7 +34,6 @@ class PostgresGroupFinanceTransactionTest {
     @Autowired private AccountRepository accounts;
     @Autowired private CategoryRepository categories;
     @Autowired private GroupMembershipRepository memberships;
-    @Autowired private EntryRepository entries;
     @MockitoSpyBean private GroupAuditEventRepository journal;
     @Autowired private TransactionTemplate transactions;
     @Autowired private JdbcTemplate jdbc;

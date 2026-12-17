@@ -26,7 +26,7 @@ public class UserDetailsServiceImpl implements UserDetailsService {
 
         User user = userRepository.findByUsername(username);
 
-        if (user == null) {
+        if (user == null || "!".equals(user.getPassword())) {
             throw new UsernameNotFoundException("User not found");
         }
 
