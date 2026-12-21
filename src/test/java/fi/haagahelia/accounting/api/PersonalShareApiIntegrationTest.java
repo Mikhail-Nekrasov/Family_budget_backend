@@ -39,6 +39,24 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
 
     @Autowired private AccountErasure erasure;
+    @Test void successorCorrectsRetainedEntry() throws Exception {
+        expense("Shared memory");
+        long id=open(true).path("id").longValue();
+        jdbc.update("INSERT INTO budget_preferences (user_id, version, settings) VALUES (?,1,?::jsonb)",
+            owner.getId(),json.writeValueAsString(json.createObjectNode().put("account:"+account.getSyncId()+":color","#446688")));
+        group.acceptOwnership(member); entityManager.flush();
+        erasure.erase(userRepository.findById(owner.getId()).orElseThrow());
+        entityManager.flush(); entityManager.clear();
+        assertEquals("#446688",shares.list(group.getId(),member).get(0).color());
+        var op=operations(id,false).path("content").get(0);
+        assertEquals(true,op.path("data").path("retainedEditable").asBoolean());
+        UUID key=UUID.fromString(op.path("syncId").asString());
+        long version=op.path("sourceVersion").longValue();
+        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version,false,LocalDateTime.now(),"Updated",BigDecimal.ONE,null,"Food"),member);
+        assertEquals("Updated",operations(id,false).path("content").get(0).path("data").path("description").asString());
+        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version+1,true,null,null,null,null,null),member);
+        assertEquals(0,operations(id,false).path("totalElements").longValue());
+    }
     @Test void erasureRetainsDisclosedHistory() throws Exception {
         expense("Shared memory");
         long shareId=open(true).path("id").longValue();

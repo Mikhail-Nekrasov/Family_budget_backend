@@ -29,6 +29,12 @@ public class PersonalShareRestController {
     private ResponseEntity<String> response(CompletedCommand command) {
         return ResponseEntity.status(command.responseStatus()).contentType(MediaType.APPLICATION_JSON).body(command.responseBody());
     }
+    @PostMapping("/{shareId}/retained/{type}/{syncId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void correct(@PathVariable Long groupId, @PathVariable Long shareId, @PathVariable String type,
+            @PathVariable UUID syncId, @RequestBody PersonalShareService.Correction change, Authentication authentication) {
+        shares.correct(groupId,shareId,type,syncId,change,actor(authentication));
+    }
     @GetMapping
     public List<Share> list(@PathVariable Long groupId, Authentication authentication) {
         return shares.list(groupId, actor(authentication));

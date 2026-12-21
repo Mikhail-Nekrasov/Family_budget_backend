@@ -151,7 +151,8 @@ public class GroupService {
     public List<GroupSyncMembership> getSyncMemberships(User user) {
         return membershipRepository.findSyncMemberships(user).stream()
             .map(membership -> new GroupSyncMembership(subscription.response(membership.getGroup()),
-                membership.isShowInPersonalBudget(), membership.isSelectedInSummary()))
+                membership.getGroup().getArchivedAt()==null && membership.isShowInPersonalBudget(),
+                membership.getGroup().getArchivedAt()==null && membership.isSelectedInSummary()))
             .toList();
     }
 
@@ -176,6 +177,7 @@ public class GroupService {
     public GroupDisplayPreference getDisplayPreference(Long groupId, User actor) {
         BudgetGroup group = requireMembership(groupId, actor);
         GroupMembership membership = requireMember(group, actor);
+        if (group.getArchivedAt()!=null) return new GroupDisplayPreference(false,false);
         return new GroupDisplayPreference(membership.isShowInPersonalBudget(), membership.isSelectedInSummary());
     }
 
@@ -183,6 +185,7 @@ public class GroupService {
     public GroupDisplayPreference setDisplayPreference(Long groupId, GroupDisplayPreference preference, User actor) {
         BudgetGroup group = lockGroup(groupId);
         GroupMembership membership = requireMember(group, actor);
+        GroupLifecycleService.requireActive(group);
         if (preference.showInPersonalBudget() == null && preference.selectedInSummary() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A display preference is required");
         }

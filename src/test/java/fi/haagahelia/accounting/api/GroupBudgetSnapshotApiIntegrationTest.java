@@ -48,6 +48,19 @@ class GroupBudgetSnapshotApiIntegrationTest extends AbstractGroupApiIntegrationT
     }
 
     @Test
+    void archivingTemporarilyMasksBothPreferences() throws Exception {
+        groups.setDisplayPreference(group.getId(),new GroupDisplayPreference(true,true),member);
+        group.archive(java.time.Instant.now());
+        groupRepository.saveAndFlush(group);
+        snapshot(member).andExpect(status().isOk()).andExpect(jsonPath("$.showInPersonalBudget").value(false));
+        group.restore();
+        groupRepository.saveAndFlush(group);
+        mockMvc.perform(get("/api/groups/sync-memberships").with(user(member.getUsername())))
+            .andExpect(jsonPath("$[0].showInPersonalBudget").value(true))
+            .andExpect(jsonPath("$[0].selectedInSummary").value(true));
+    }
+
+    @Test
     void summaryAvailabilityAndSelectionAreIndependentPerMember() throws Exception {
         groups.setDisplayPreference(group.getId(), new GroupDisplayPreference(true), member);
         String route = "/api/groups/sync-memberships";

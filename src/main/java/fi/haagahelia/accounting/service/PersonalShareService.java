@@ -57,7 +57,9 @@ public class PersonalShareService {
           CASE WHEN s.active THEN a.name ELSE s.account_name END AS display_name,
           CASE WHEN s.active THEN a.icon_key ELSE s.icon_key END AS display_icon,
           CASE WHEN s.active THEN (SELECT p.settings ->> ('account:' || s.account_sync_id || ':color')
-            FROM budget_preferences p WHERE p.user_id=s.owner_id) END AS display_color, d.hidden AS viewer_hidden, d.archived_at AS viewer_archived_at
+            FROM budget_preferences p WHERE p.user_id=s.owner_id) ELSE coalesce(s.retained_color,
+              CASE WHEN EXISTS (SELECT 1 FROM erased_account_ref e WHERE e.sync_id=s.account_sync_id) THEN '#365BBC' END)
+            END AS display_color, d.hidden AS viewer_hidden, d.archived_at AS viewer_archived_at
         FROM personal_share s LEFT JOIN account a ON a.account_id=s.source_account_id
         LEFT JOIN shared_account_viewer_preference d ON d.account_sync_id=s.account_sync_id AND d.user_id=?
         JOIN LATERAL(SELECT * FROM personal_share_period p WHERE p.share_id=s.id ORDER BY p.id DESC LIMIT 1) p ON TRUE
@@ -246,11 +248,79 @@ public class PersonalShareService {
             (rs,i)->new Stored(rs.getString("entity_type"),rs.getObject("sync_id",UUID.class),json.readTree(rs.getString("data")),rs.getBoolean("deleted"),rs.getLong("last_event_id")),args.toArray());
         return new PageImpl<>(rows,paging,total);
     }
+    private static final String RETIRED = """
+        EXISTS (SELECT 1 FROM erased_account_ref e WHERE e.sync_id=s.account_sync_id)
+        AND NOT s.active AND NOT d.deleted AND
+        (d.entity_type='ENTRY' OR (d.entity_type='TRANSFER'
+          AND EXISTS (SELECT 1 FROM erased_account_ref e WHERE e.sync_id=(d.data->>'fromAccountSyncId')::uuid)
+          AND EXISTS (SELECT 1 FROM erased_account_ref e WHERE e.sync_id=(d.data->>'toAccountSyncId')::uuid)))
+        """;
+
+    public record Correction(Long version, boolean delete, LocalDateTime dateTime, String description,
+            java.math.BigDecimal amount, java.math.BigDecimal targetAmount, String categoryName) {}
+
+    @Transactional
+    public void correct(Long groupId, Long shareId, String type, UUID syncId, Correction change, User actor) {
+        var group=group(groupId,actor,true,true);
+        subscription.requireWritable(group);
+        if (!group.getOwner().getId().equals(actor.getId())) fail(HttpStatus.FORBIDDEN,"Group owner required");
+        var rows=jdbc.queryForList("""
+            SELECT d.share_id,d.data::text AS payload,s.account_sync_id,s.currency_code
+            FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id
+            WHERE s.group_id=? AND d.entity_type=? AND d.sync_id=? AND
+            """ + RETIRED + " ORDER BY d.share_id FOR UPDATE OF d",groupId,type,syncId);
+        if (rows.stream().noneMatch(r -> shareId.equals(r.get("share_id"))))
+            fail(HttpStatus.NOT_FOUND,"Retained operation unavailable");
+        for (var row:rows) {
+            var data=(ObjectNode)json.readTree((String)row.get("payload"));
+            long version=data.path("version").asLong(0);
+            if (!Objects.equals(change.version(),version)) fail(HttpStatus.CONFLICT,"Reload operation");
+            if (!change.delete()) {
+                boolean incoming=type.equals("TRANSFER") && row.get("account_sync_id").toString().equals(data.path("toAccountSyncId").asString());
+                var amount=incoming ? change.targetAmount() : change.amount();
+                int digits=Currency.getInstance((String)row.get("currency_code")).getDefaultFractionDigits();
+                if (change.dateTime()==null || amount==null || amount.signum()<=0 || amount.stripTrailingZeros().scale()>digits
+                        || amount.compareTo(java.math.BigDecimal.TEN.pow(15))>=0
+                        || (change.description()!=null && change.description().length()>1000))
+                    fail(HttpStatus.BAD_REQUEST,"Invalid operation");
+                data.put("dateTime",change.dateTime().toString());
+                data.put("description",change.description());
+                data.put(incoming ? "targetAmount" : "amount",amount);
+                if (type.equals("ENTRY") && change.categoryName()!=null) {
+                    if (change.categoryName().isBlank() || change.categoryName().length()>100)
+                        fail(HttpStatus.BAD_REQUEST,"Invalid category");
+                    data.remove(List.of("categoryId","categorySyncId","categoryDefaultKey","categoryOwnerUsername"));
+                    data.put("categoryName",change.categoryName().strip());
+                }
+            }
+            data.put("version",version+1);
+            jdbc.update("UPDATE group_disclosed_operation SET data=?::jsonb,deleted=? WHERE share_id=? AND entity_type=? AND sync_id=?",
+                json.writeValueAsString(data),change.delete(),row.get("share_id"),type,syncId);
+        }
+    }
+
     @Transactional(readOnly=true)
     public PageResponse<Operation> operations(Long groupId,Long shareId,User actor,boolean includeDeleted,int page,int size) {
-        group(groupId,actor,true,false); Share share=share(groupId,shareId);
-        JsonNode appearance = activeShareAppearance(share);
-        var rows=stored(shareId,null,null,includeDeleted,page,size).map(r->new Operation(r.type(),r.syncId(),r.data().path("version").longValue(),r.revision(),r.deleted(),sanitized(groupId,share,r,appearance)));
+        var current=group(groupId,actor,true,false);
+        Share share=share(groupId,shareId);
+        var appearance=activeShareAppearance(share);
+        var pageRows=stored(shareId,null,null,includeDeleted,page,size);
+        boolean owner=current.getOwner().getId().equals(actor.getId()) && subscription.response(current).mode().name().equals("ACTIVE");
+        Set<UUID> editable=new HashSet<>();
+        if (owner && !share.active() && !pageRows.isEmpty()) {
+            editable.addAll(jdbc.queryForList("SELECT d.sync_id FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id WHERE s.id=? AND d.sync_id=ANY(?) AND "+RETIRED,
+                UUID.class,shareId,pageRows.stream().map(Stored::syncId).toArray(UUID[]::new)));
+        }
+        Long[] authors=pageRows.stream().map(r->r.data().path("createdByUserId").asLong(-1))
+            .filter(id->id>0).distinct().toArray(Long[]::new);
+        Set<Long> deletedAuthors=authors.length==0 ? Set.of() : new HashSet<>(jdbc.queryForList(
+            "SELECT id FROM users WHERE password='!' AND username LIKE 'Deleted-%' AND id=ANY(?)", Long.class,(Object)authors));
+        var rows=pageRows.map(r->{
+            var data=sanitized(groupId,share,r,appearance);
+            if (deletedAuthors.contains(data.path("createdByUserId").asLong(-1))) data.put("createdByUsername","Deleted Account");
+            if (editable.contains(r.syncId())) data.put("retainedEditable",true);
+            return new Operation(r.type(),r.syncId(),r.data().path("version").longValue(),r.revision(),r.deleted(),data);
+        });
         return new PageResponse<>(rows.getContent(),rows.getNumber(),rows.getSize(),rows.getTotalElements(),rows.getTotalPages());
     }
     @Transactional(readOnly=true)

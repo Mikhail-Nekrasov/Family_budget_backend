@@ -26,6 +26,16 @@ public class AccountErasure {
               version=version+1 where owner_id=? or ownership_recipient_id=?
             """,id,id,id);
         db.update("""
+            insert into erased_account_ref select sync_id from account where user_id=? on conflict do nothing
+            """,id);
+        db.update("""
+            insert into erased_account_ref select account_sync_id from personal_share where owner_id=? on conflict do nothing
+            """,id);
+        db.update("""
+            update personal_share s set retained_color=p.settings ->> ('account:' || s.account_sync_id || ':color')
+            from budget_preferences p where p.user_id=s.owner_id and s.owner_id=?
+            """,id);
+        db.update("""
             update personal_share_period set closed_at=clock_timestamp()
              where closed_at is null and share_id in (select s.id from personal_share s join budget_group g
               on g.id=s.group_id where s.owner_id=? or g.owner_id=?)
