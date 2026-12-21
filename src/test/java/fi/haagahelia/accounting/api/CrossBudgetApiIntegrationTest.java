@@ -360,4 +360,41 @@ class CrossBudgetApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         assertFalse(history.contains("Private category"));
         assertFalse(history.contains(privateTarget.getSyncId().toString()));
     }
+    @Test void privateExpenseCanMoveToAnotherMembersSharedAccount() throws Exception {
+        Account source=accountRepository.saveAndFlush(new Account("Not shared",BigDecimal.TEN,"",member));
+        Category local=categoryRepository.saveAndFlush(new Category("Local",EntryType.EXPENSE,member));
+        Entry entry=new Entry("Personal",EntryType.EXPENSE,BigDecimal.TEN,date,"",local,source,member);
+        entry.recordCreation(member);
+        entryRepository.saveAndFlush(entry);
+        permissions.setPermissions(group.getId(),personal.getAccount_id(),member.getId(),true,false,owner);
+        String url=root()+"/entries/"+entry.getSyncId();
+        mockMvc.perform(get(url+"/move-target-options").param("dateTime",date.toInstant(ZoneOffset.UTC).toString())
+            .with(user(member.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.accountSyncId == '%s')].availableOnDate",personal.getSyncId()).value(true));
+        send(member,post(url+"/move/commands/"+UUID.randomUUID()),new Move(0L,personal.getAccount_id(),null,
+            groupCategory.getDefaultKey(),new MoveEdit("Corrected",BigDecimal.TEN,date,"",0))).andExpect(status().isOk());
+        balance(source,"20"); balance(personal,"90");
+    }
+
+    @Test void movingAcrossGroupsRequiresBothPermissions() throws Exception {
+        BudgetGroup second=groupRepository.findById(groups.createGroup("Destination",owner).id()).orElseThrow();
+        membershipRepository.saveAndFlush(new GroupMembership(second,member));
+        Account target=accountRepository.saveAndFlush(new Account("Destination",BigDecimal.TEN,"",owner));
+        shares.open(second.getId(),target.getAccount_id(),UUID.randomUUID(),new Open(null,true,true),owner);
+        date=LocalDateTime.now(Clock.systemUTC()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        Entry entry=expense(EntryType.EXPENSE);
+        String url="/api/groups/"+second.getId()+"/cross-budget/entries/"+entry.getSyncId();
+        var request=new Move(0L,target.getAccount_id(),null,groupCategory.getDefaultKey(),
+            new MoveEdit("Corrected",BigDecimal.TEN,date,"",0));
+        String move=url+"/move/commands/";
+        permissions.setPermissions(group.getId(),personal.getAccount_id(),member.getId(),true,true,owner);
+        send(member,post(move+UUID.randomUUID()).param("sourceGroupId",group.getId().toString()),request).andExpect(status().isForbidden());
+        permissions.setPermissions(second.getId(),target.getAccount_id(),member.getId(),true,true,owner);
+        send(member,post(move+UUID.randomUUID()),request).andExpect(status().isForbidden());
+        mockMvc.perform(get(url+"/move-target-options").param("sourceGroupId",group.getId().toString())
+            .param("dateTime",date.toInstant(ZoneOffset.UTC).toString()).with(user(member.getUsername())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.accountSyncId == '%s')].availableOnDate",target.getSyncId()).value(true));
+        send(member,post(move+UUID.randomUUID()).param("sourceGroupId",group.getId().toString()),request).andExpect(status().isOk());
+        balance(personal,"100"); balance(target,"0");
+    }
 }

@@ -93,29 +93,44 @@ public class CrossBudgetEntryMoveService {
 
     @Transactional
     public List<UUID> targets(Long groupId, UUID syncId, Instant date, User actor) {
-        return targetOptions(groupId, syncId, date, actor).stream()
+        return targetOptions(groupId, syncId, date, actor, null).stream()
             .filter(target -> java.util.Objects.requireNonNull(target).availableOnDate()).map(target -> java.util.Objects.requireNonNull(target).accountSyncId()).toList();
     }
 
+    // Lock both memberships in the same order even for simultaneous opposite moves.
+    private BudgetGroup lockGroups(Long source, Long target, User actor) {
+        if (source < target) access.group(source,actor,true);
+        BudgetGroup group=access.group(target,actor,true);
+        if (source > target) access.group(source,actor,true);
+        return group;
+    }
+
+    private void checkSource(Long source, Entry entry, User actor) {
+        Account from=entry.getAccount();
+        if (!CrossBudgetAccessService.personalOwner(from,actor) && !availableInGroup(source,from))
+            fail(HttpStatus.FORBIDDEN,"Source account is unavailable");
+        access.write(source,from,entry.getCreatedBy(),actor,false);
+        visibleSource(source,entry,actor);
+    }
+
     @Transactional
-    public List<MoveTarget> targetOptions(Long groupId, UUID syncId, Instant date, User actor) {
-        access.group(groupId, actor, true);
+    public List<MoveTarget> targetOptions(Long groupId, UUID syncId, Instant date, User actor, Long sourceGroupId) {
+        Long source=sourceGroupId==null ? groupId : sourceGroupId;
+        lockGroups(source,groupId,actor);
         Entry entry = entries.findBySyncId(syncId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         Account from = entry.getAccount();
-        if (!availableInGroup(groupId, from)) return List.of();
-        access.write(groupId, from, entry.getCreatedBy(), actor, false);
-        visibleSource(groupId, entry, actor);
+        checkSource(source,entry,actor);
         boolean own = isAuthor(entry, actor);
         var ids = jdbc.queryForList("""
             SELECT account_id FROM account WHERE archived_at IS NULL AND account_id <> ?
-            AND (group_id = ? OR (? AND user_id = ?) OR account_id IN (
+            AND (group_id = ? OR (user_id = ?) OR account_id IN (
                 SELECT source_account_id FROM personal_share WHERE group_id = ? AND active
             ))
-            """, Long.class, from.getAccount_id(), groupId, own, actor.getId(), groupId);
+            """, Long.class, from.getAccount_id(), groupId, actor.getId(), groupId);
         List<MoveTarget> result = new ArrayList<>();
         for (Long id : ids) {
             Account target = access.account(id);
-            if (own && CrossBudgetAccessService.personalOwner(target, actor)) {
+            if (CrossBudgetAccessService.personalOwner(target, actor)) {
                 result.add(new MoveTarget(target.getSyncId(), true));
                 continue;
             }
@@ -134,34 +149,36 @@ public class CrossBudgetEntryMoveService {
     private record Key(Long groupId,UUID syncId,Move request) {}
     @Transactional
     public CompletedCommand move(Long groupId,UUID syncId,UUID commandId,Move request,User actor) {
-        BudgetGroup group=access.group(groupId,actor,true);
-        return commands.execute(actor.getId(),commandId,"GROUP_MOVE_ENTRY",new Key(groupId,syncId,request),200,()->{
+        return move(groupId,syncId,commandId,request,actor,null);
+    }
+    @Transactional
+    public CompletedCommand move(Long groupId,UUID syncId,UUID commandId,Move request,User actor,Long sourceGroupId) {
+        Long source=sourceGroupId==null ? groupId : sourceGroupId;
+        BudgetGroup group=lockGroups(source,groupId,actor);
+        return commands.execute(actor.getId(),commandId,"GROUP_MOVE_ENTRY",source.equals(groupId) ? new Key(groupId,syncId,request) : List.of(source,new Key(groupId,syncId,request)),200,()->{
             Entry entry=entries.findBySyncId(syncId).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Entry not found"));
             Account from=entry.getAccount(),to=access.account(request.targetAccountId());
-            access.write(groupId,from,entry.getCreatedBy(),actor,false); access.write(groupId,to,entry.getCreatedBy(),actor,false);
-            visibleSource(groupId,entry,actor);
-            if(!CrossBudgetAccessService.ownedGroup(from,groupId) && !CrossBudgetAccessService.ownedGroup(to,groupId)
-                    && shareId(groupId,from)==null && shareId(groupId,to)==null) fail(HttpStatus.FORBIDDEN,"Move has no available side in this group");
-            JsonNode before=groupState(groupId,entry,actor);
+            checkSource(source,entry,actor);
+            boolean personalTarget=CrossBudgetAccessService.personalOwner(to,actor);
+            if (!personalTarget && !availableInGroup(groupId,to))
+                fail(HttpStatus.FORBIDDEN,"Destination account is unavailable");
+            access.write(groupId,to,entry.getCreatedBy(),actor,false);
+            if (personalTarget && !availableInGroup(source,from) && !availableInGroup(groupId,to))
+                fail(HttpStatus.FORBIDDEN,"Move has no group side");
+            JsonNode before=source.equals(groupId) ? groupState(groupId,entry,actor)
+                : json.valueToTree(Map.of("syncId",syncId,"scope","PERSONAL_ACCOUNT"));
             if(request.expectedVersion()==null || request.expectedVersion()<0) fail(HttpStatus.BAD_REQUEST,"Expected version is required");
             if(!request.expectedVersion().equals(entry.getVersion())) throw new GroupVersionConflictException(before);
             if(from.getAccount_id().equals(to.getAccount_id())) fail(HttpStatus.BAD_REQUEST,"Choose a different target account");
             MoveEdit edit = request.edit();
-            boolean returningToOwnAccount = isAuthor(entry, actor)
-                && !CrossBudgetAccessService.personalOwner(from, actor)
-                && CrossBudgetAccessService.personalOwner(to, actor);
-            boolean strictMove = !returningToOwnAccount && (edit != null || !isAuthor(entry, actor));
-            if (returningToOwnAccount && !availableInGroup(groupId, from))
-                fail(HttpStatus.FORBIDDEN, "Source account is unavailable");
-            if (strictMove && (!availableInGroup(groupId, from) || !availableInGroup(groupId, to)))
-                fail(HttpStatus.FORBIDDEN, "Both accounts must be available in the same group");
+            boolean strictMove = !personalTarget;
             if (edit != null) {
                 shared.validate(new fi.haagahelia.accounting.api.dto.SharedEntryDtos.Write(null,
                     request.expectedVersion(), edit.title(), entry.getType(), edit.amount(), edit.dateTime(),
                     edit.description(), request.categoryId(), request.defaultKey()), to, false);
                 int offset = edit.offsetMinutes() == null ? 0 : edit.offsetMinutes();
                 if (offset < -18 * 60 || offset > 18 * 60) fail(HttpStatus.BAD_REQUEST, "Invalid transaction time zone offset");
-                if (!returningToOwnAccount && !acceptsDate(groupId, to, edit.dateTime().toInstant(ZoneOffset.ofTotalSeconds(offset * 60))))
+                if (!personalTarget && !acceptsDate(groupId, to, edit.dateTime().toInstant(ZoneOffset.ofTotalSeconds(offset * 60))))
                     fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");
             } else if (strictMove && !acceptsDate(groupId, to, entry.getDateTime().toInstant(ZoneOffset.UTC))) {
                 fail(HttpStatus.CONFLICT, "The transaction date is outside the account access periods");
