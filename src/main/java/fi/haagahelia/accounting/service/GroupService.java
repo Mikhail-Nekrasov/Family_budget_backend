@@ -484,6 +484,27 @@ public class GroupService {
         removeMembership(group, member);
     }
 
+    public record ExitOptions(List<OwnershipCandidate> candidates, boolean canDelete) {}
+
+    @Transactional(readOnly = true)
+    public ExitOptions exitOptions(Long groupId, User actor) {
+        var candidates = ownershipCandidates(groupId, actor);
+        return new ExitOptions(candidates, deletionBlock(groupId) == null);
+    }
+
+    private String deletionBlock(Long groupId) {
+        if (financialJournal.existsByGroup_IdAndFinancialTrue(groupId) || personalShares.hasHistory(groupId)) {
+            return "A group with financial history cannot be deleted";
+        }
+        var accounts = ownedAccounts.findGroupAccounts(groupId);
+        for (var account : accounts) {
+            if (groupEntries.existsByAccount(account) || groupTransfers.accountHasTransfers(account.getAccount_id())) {
+                return "A group with operations cannot be deleted";
+            }
+        }
+        return null;
+    }
+
     @Transactional
     public void deleteGroup(Long groupId, User currentUser) {
         BudgetGroup group = lockGroup(groupId);
@@ -496,15 +517,8 @@ public class GroupService {
             );
         }
 
-        if (financialJournal.existsByGroup_IdAndFinancialTrue(groupId) || personalShares.hasHistory(groupId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with financial history cannot be deleted");
-        }
-        var accounts = ownedAccounts.findGroupAccounts(groupId);
-        for (var account : accounts) {
-            if (groupEntries.existsByAccount(account) || groupTransfers.accountHasTransfers(account.getAccount_id())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with operations cannot be deleted");
-            }
-        }
+        String reason = deletionBlock(groupId);
+        if (reason != null) throw new ResponseStatusException(HttpStatus.CONFLICT, reason);
         ownedAccounts.deleteOwnedGroupAccounts(groupId);
         groupRepository.deleteGroupById(groupId);
     }

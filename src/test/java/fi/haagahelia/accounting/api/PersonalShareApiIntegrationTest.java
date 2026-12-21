@@ -39,6 +39,19 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
     }
 
     @Autowired private AccountErasure erasure;
+    @Test void exitOptionsRequireOwnerAndRespectDisclosedHistory() throws Exception {
+        String url = "/api/groups/" + group.getId() + "/exit-options";
+        mockMvc.perform(get(url).with(user(member.getUsername()))).andExpect(status().isForbidden());
+        mockMvc.perform(get(url).with(user(owner.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.canDelete").value(true))
+            .andExpect(jsonPath("$.candidates[0].username").value(member.getUsername()));
+        expense("Shared memory");
+        long id = open(true).path("id").longValue();
+        close(id).andExpect(status().isOk());
+        mockMvc.perform(get(url).with(user(owner.getUsername()))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.canDelete").value(false));
+    }
+
     @Test void successorCorrectsRetainedEntry() throws Exception {
         expense("Shared memory");
         long id=open(true).path("id").longValue();

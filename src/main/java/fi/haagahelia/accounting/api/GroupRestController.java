@@ -126,6 +126,11 @@ public class GroupRestController {
 
     public record Successor(Long userId) {}
 
+    @GetMapping("/{id}/exit-options")
+    public GroupService.ExitOptions exitOptions(@PathVariable Long id, Authentication auth) {
+        return groupService.exitOptions(id, getCurrentUser(auth));
+    }
+
     @GetMapping("/{id}/ownership-candidates")
     public List<GroupService.OwnershipCandidate> ownershipCandidates(@PathVariable Long id, Authentication auth) {
         return groupService.ownershipCandidates(id, getCurrentUser(auth));
