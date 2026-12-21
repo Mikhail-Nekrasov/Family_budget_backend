@@ -257,7 +257,7 @@ public class PersonalShareService {
         """;
 
     public record Correction(Long version, boolean delete, LocalDateTime dateTime, String description,
-            java.math.BigDecimal amount, java.math.BigDecimal targetAmount, String categoryName) {}
+            java.math.BigDecimal amount, java.math.BigDecimal targetAmount, String categoryName, String title, UUID categorySyncId) {}
 
     @Transactional
     public void correct(Long groupId, Long shareId, String type, UUID syncId, Correction change, User actor) {
@@ -286,7 +286,23 @@ public class PersonalShareService {
                 data.put("dateTime",change.dateTime().toString());
                 data.put("description",change.description());
                 data.put(incoming ? "targetAmount" : "amount",amount);
-                if (type.equals("ENTRY") && change.categoryName()!=null) {
+                if (type.equals("ENTRY") && change.title()!=null) {
+                    if (change.title().isBlank() || change.title().length()>255)
+                        fail(HttpStatus.BAD_REQUEST,"Invalid entry title");
+                    data.put("title",change.title().strip());
+                }
+                if (type.equals("ENTRY") && change.categorySyncId()!=null) {
+                    var choices=jdbc.queryForList("""
+                        SELECT name,default_key FROM category
+                        WHERE sync_id=? AND user_id=? AND type::text=?
+                        """,change.categorySyncId(),actor.getId(),data.path("type").asString());
+                    if (choices.size()!=1) fail(HttpStatus.BAD_REQUEST,"Invalid category");
+                    data.remove(List.of("categoryId","categoryDefaultKey","categoryOwnerUsername"));
+                    data.put("categoryName",(String)choices.get(0).get("name"));
+                    data.put("categorySyncId",change.categorySyncId().toString());
+                    String key=(String)choices.get(0).get("default_key");
+                    if (key!=null) data.put("categoryDefaultKey",key);
+                } else if (type.equals("ENTRY") && change.categoryName()!=null) {
                     if (change.categoryName().isBlank() || change.categoryName().length()>100)
                         fail(HttpStatus.BAD_REQUEST,"Invalid category");
                     data.remove(List.of("categoryId","categorySyncId","categoryDefaultKey","categoryOwnerUsername"));

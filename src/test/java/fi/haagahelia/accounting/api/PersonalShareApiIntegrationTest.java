@@ -52,9 +52,13 @@ class PersonalShareApiIntegrationTest extends AbstractGroupApiIntegrationTest {
         assertEquals(true,op.path("data").path("retainedEditable").asBoolean());
         UUID key=UUID.fromString(op.path("syncId").asString());
         long version=op.path("sourceVersion").longValue();
-        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version,false,LocalDateTime.now(),"Updated",BigDecimal.ONE,null,"Food"),member);
+        var choice=categoryRepository.saveAndFlush(new Category("New category",EntryType.EXPENSE,member));
+        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version,false,LocalDateTime.now(),"Updated",BigDecimal.ONE,null,null,"Edited title",choice.getSyncId()),member);
+        var changed=operations(id,false).path("content").get(0).path("data");
+        assertEquals("Edited title",changed.path("title").asString());
+        assertEquals("New category",changed.path("categoryName").asString());
         assertEquals("Updated",operations(id,false).path("content").get(0).path("data").path("description").asString());
-        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version+1,true,null,null,null,null,null),member);
+        shares.correct(group.getId(),id,"ENTRY",key,new PersonalShareService.Correction(version+1,true,null,null,null,null,null,null,null),member);
         assertEquals(0,operations(id,false).path("totalElements").longValue());
     }
     @Test void erasureRetainsDisclosedHistory() throws Exception {
