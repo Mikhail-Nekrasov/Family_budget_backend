@@ -34,6 +34,7 @@ public class SessionGuard extends OncePerRequestFilter {
             var user=users.findByUsername(auth.getName());
             var mobile=(String)session.getAttribute("mobile");
             if(user==null || user.getSecurityVersion()!=revision ||
+                    (session.getAttribute("appleLoginMs") instanceof Long since && since<=user.getAppleRevokedAtMs()) ||
                     mobile!=null && !tokens.active(mobile,user.getId(),Instant.now())) {
                 session.invalidate();
                 SecurityContextHolder.clearContext();

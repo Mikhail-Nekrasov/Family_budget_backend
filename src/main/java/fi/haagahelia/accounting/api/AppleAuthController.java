@@ -38,6 +38,24 @@ public class AppleAuthController {
     public record Input(String code, String token, String password, String confirmation,
                         String username, Boolean archive, String action, String email) {}
 
+    public record Notification(String payload) {
+        @Override public String toString() { return "Apple notification"; }
+    }
+
+    @PostMapping("/notifications")
+    @Transactional
+    public void notification(@RequestBody Notification body) {
+        var event = apple.notification(body.payload());
+        if (!"consent-revoked".equals(event.type())) return;
+        // A delayed or repeated notification must never revoke a later sign-in.
+        var ids = db.queryForList("select id from users where apple_subject=? for update",Long.class,event.subject());
+        for (Long id : ids) {
+            db.update("update users set apple_revoked_at_ms=? where id=? and apple_revoked_at_ms<?",
+                    event.time(),id,event.time());
+            db.update("delete from mobile_refresh_token where user_id=? and apple_login_ms<=?",id,event.time());
+        }
+    }
+
     @PostMapping("/challenge")
     public Map<String,String> challenge(HttpSession session) {
         String nonce = UUID.randomUUID().toString();
@@ -110,7 +128,8 @@ public class AppleAuthController {
         SecurityContextHolder.setContext(context);
         new HttpSessionSecurityContextRepository().saveContext(context,request,response);
         request.getSession().setAttribute("revision",user.getSecurityVersion());
-        return Map.of("step","signedIn");
+        request.getSession().setAttribute("appleLoginMs",System.currentTimeMillis());
+        return Map.of("step","signedIn","appleUser",user.getAppleSubject());
     }
 
     @PostMapping("/email")

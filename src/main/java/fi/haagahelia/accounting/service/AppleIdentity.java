@@ -82,14 +82,39 @@ public class AppleIdentity {
         throw invalid();
     }
 
-    private JWTClaimsSet verify(String raw) throws Exception {
+    private JWTClaimsSet signed(String raw) throws Exception {
         var jwt = SignedJWT.parse(raw);
         String kid = jwt.getHeader().getKeyID();
         if (kid == null || !JWSAlgorithm.RS256.equals(jwt.getHeader().getAlgorithm())
                 || !jwt.verify(new RSASSAVerifier(key(kid)))) throw invalid();
         var claims = jwt.getJWTClaimsSet();
         if (!ISSUER.equals(claims.getIssuer()) || !claims.getAudience().equals(List.of(client))
-                || claims.getExpirationTime() == null || !claims.getExpirationTime().after(new Date())
+                ) throw invalid();
+        return claims;
+    }
+
+    public record Event(String type, String subject, long time) {}
+
+    public Event notification(String raw) {
+        if (raw == null || raw.length()>16384) throw invalid();
+        try {
+            var claims = signed(raw);
+            var now = Instant.now();
+            if (claims.getIssueTime()==null || claims.getIssueTime().toInstant().isAfter(now.plusSeconds(300))
+                    || (claims.getExpirationTime()!=null && !claims.getExpirationTime().after(new Date()))) throw invalid();
+            var event = com.nimbusds.jose.util.JSONObjectUtils.parse(claims.getStringClaim("events"));
+            if (!(event.get("type") instanceof String type)
+                    || !(event.get("sub") instanceof String sub) || sub.isBlank()
+                    || !(event.get("event_time") instanceof Number time)
+                    || time.longValue()<=0 || time.longValue()>now.plusSeconds(300).toEpochMilli()) throw invalid();
+            return new Event(type,sub,time.longValue());
+        } catch (RestClientException e) { throw unavailable(); }
+        catch (Exception e) { throw invalid(); }
+    }
+
+    private JWTClaimsSet verify(String raw) throws Exception {
+        var claims = signed(raw);
+        if (claims.getExpirationTime() == null || !claims.getExpirationTime().after(new Date())
                 || claims.getSubject() == null || claims.getSubject().isBlank()) throw invalid();
         return claims;
     }

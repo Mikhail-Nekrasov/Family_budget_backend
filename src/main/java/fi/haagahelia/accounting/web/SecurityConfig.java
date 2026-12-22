@@ -42,6 +42,7 @@ public class SecurityConfig {
         limits.success(name);
         var session=request.getSession();
         session.removeAttribute("mobile");
+        session.removeAttribute("appleLoginMs");
         session.setAttribute("revision",users.findByUsername(name).getSecurityVersion());
     }
 
@@ -104,6 +105,7 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.ignoringRequestMatchers(
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/restore"),
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/revoke"),
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/apple/notifications"),
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, AppStoreNotificationController.PATH)
             ))
             .authorizeHttpRequests(auth -> auth
@@ -122,7 +124,7 @@ public class SecurityConfig {
                     "/api/auth/email/register/verify",
                     "/api/auth/email/register/complete",
                     "/api/auth/email/login",
-                    "/api/auth/apple/challenge", "/api/auth/apple/sign-in", "/api/auth/apple/complete",
+                    "/api/auth/apple/notifications", "/api/auth/apple/challenge", "/api/auth/apple/sign-in", "/api/auth/apple/complete",
                     "/api/auth/recovery/**",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",

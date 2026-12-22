@@ -17,6 +17,8 @@ public class MobileRefreshToken {
 
     @Column(nullable = false)
     private Long userId;
+    @lombok.Setter @lombok.Getter @Column(name="apple_login_ms")
+    private Long appleLoginMs;
 
     @Column(nullable = false)
     private Instant expiresAt;

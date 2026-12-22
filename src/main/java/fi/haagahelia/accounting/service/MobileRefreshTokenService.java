@@ -30,6 +30,9 @@ public class MobileRefreshTokenService {
         if(token.getLastSeen().isBefore(now.minusSeconds(60))) token.touch(now);
         return true;
     }
+    public Long appleLoginMs(String raw) {
+        return tokens.findById(hash(raw)).orElseThrow(MobileRefreshTokenService::invalidToken).getAppleLoginMs();
+    }
     public boolean erased(String raw){
         return validFormat(raw) && !db.queryForList("select digest from erased_device where digest=?",hash(raw)).isEmpty();
     }
@@ -57,6 +60,11 @@ public class MobileRefreshTokenService {
 
     @Transactional
     public String issue(String username, String device, java.util.UUID installation, String previousHash) {
+        return issue(username,device,installation,previousHash,null);
+    }
+
+    @Transactional
+    public String issue(String username, String device, java.util.UUID installation, String previousHash, Long appleLoginMs) {
         User user = users.findByUsername(username);
         if (user == null) throw invalidToken();
         Instant now = Instant.now();
@@ -69,7 +77,9 @@ public class MobileRefreshTokenService {
         if(device!=null && !device.isBlank() && device.length()<=100) stored.setDeviceName(device);
         if (installation != null) {
             String key = hash(user.getId() + ":" + installation);
-            db.queryForObject("select id from users where id=? for update", Long.class, user.getId());
+            Long revoked = db.queryForObject("select apple_revoked_at_ms from users where id=? for update", Long.class, user.getId());
+            if (appleLoginMs != null && appleLoginMs <= revoked) throw invalidToken();
+            stored.setAppleLoginMs(appleLoginMs);
             db.update("delete from mobile_refresh_token where user_id=? and (installation_hash=? or token_hash=?)",
                     user.getId(), key, previousHash);
             stored.setInstallationHash(key);

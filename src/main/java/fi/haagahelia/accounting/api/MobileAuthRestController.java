@@ -50,7 +50,8 @@ public class MobileAuthRestController {
         }
         if (installation == null) installation = UUID.randomUUID();
         String token = tokens.issue(auth.getName(), request.getHeader("X-Device-Name"),
-                installation, (String) request.getSession().getAttribute("mobile"));
+                installation, (String) request.getSession().getAttribute("mobile"),
+                (Long) request.getSession().getAttribute("appleLoginMs"));
         var marker = ResponseCookie.from("fb_install", installation.toString())
                 .path("/api/auth/mobile/token").secure(true).httpOnly(true).sameSite("Strict")
                 .maxAge(java.time.Duration.ofDays(31)).build();
@@ -67,6 +68,7 @@ public class MobileAuthRestController {
         if(tokens.erased(body.refreshToken())) return ResponseEntity.status(410).build();
         if(!MobileRefreshTokenService.validFormat(body.refreshToken())) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED);
         var user = users.loadUserByUsername(tokens.resolveUsername(body.refreshToken()));
+        Long since = tokens.appleLoginMs(body.refreshToken());
         HttpSession previous = request.getSession(false);
         if (previous != null) previous.invalidate();
 
@@ -75,6 +77,7 @@ public class MobileAuthRestController {
                 user, null, user.getAuthorities()));
         SecurityContextHolder.setContext(context);
         contexts.saveContext(context, request, response);
+        request.getSession().setAttribute("appleLoginMs",since);
         request.getSession().setAttribute("mobile",MobileRefreshTokenService.hash(body.refreshToken()));
         request.getSession().setAttribute("revision",tokens.revision(user.getUsername()));
 

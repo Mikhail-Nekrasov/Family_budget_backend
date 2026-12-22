@@ -45,4 +45,25 @@ class AppleIdentityTest {
         jwt.sign(new RSASSASigner(key));
         return jwt.serialize();
     }
+
+    @Test void verifiesAppleNotificationWithoutIdentityTokenClaims() throws Exception {
+        var key = new RSAKeyGenerator(2048).keyID("test").generate();
+        var builder = RestClient.builder();
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var apple = new AppleIdentity("team","kid","app","",builder);
+        server.expect(requestTo("https://appleid.apple.com/auth/keys"))
+                .andRespond(withSuccess(new JWKSet(key.toPublicJWK()).toString(),MediaType.APPLICATION_JSON));
+        for (String audience : List.of("another","app")) {
+            var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test").build(),
+                    new JWTClaimsSet.Builder().issuer("https://appleid.apple.com").audience(audience)
+                        .issueTime(new Date()).claim("events",
+                            "{\"sub\":\"member\",\"type\":\"consent-revoked\",\"event_time\":1611765847700}").build());
+            jwt.sign(new RSASSASigner(key));
+            if (audience.equals("app")) {
+                assertEquals(new AppleIdentity.Event("consent-revoked","member",1611765847700L),apple.notification(jwt.serialize()));
+            } else assertThrows(ResponseStatusException.class, () -> apple.notification(jwt.serialize()));
+        }
+        assertThrows(ResponseStatusException.class, () -> apple.notification("invalid"));
+        server.verify();
+    }
 }

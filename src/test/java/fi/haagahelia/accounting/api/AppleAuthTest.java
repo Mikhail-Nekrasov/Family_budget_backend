@@ -128,4 +128,36 @@ class AppleAuthTest {
         call(session,"email","{\"email\":\"bothnew@example.org\"}").andExpect(status().isOk());
         verify(mail).send(eq("bothnew@example.org"),any(),any());
     }
+
+    @Autowired MobileRefreshTokenService tokens;
+
+    @Test void externalRevocationKeepsPasswordAndLaterAppleLogins() throws Exception {
+        var user=registration.registerVerified("appleConsent","strong sample password","strong sample password","consent@example.org");
+        user.setAppleSubject("consent");
+        users.saveAndFlush(user);
+        String passwordToken=tokens.issue(user.getUsername());
+        var login=call(challenge("consent",null),"sign-in","{}")
+                .andExpect(jsonPath("$.appleUser").value("consent")).andReturn();
+        var session=(org.springframework.mock.web.MockHttpSession)login.getRequest().getSession(false);
+        mvc.perform(post("/api/auth/mobile/token").session(session).with(csrf())).andExpect(status().isOk());
+        String hash=(String)session.getAttribute("mobile");
+        assertTrue(tokens.active(hash,user.getId(),java.time.Instant.now()));
+        long revoked=System.currentTimeMillis();
+        when(apple.notification("event")).thenReturn(new AppleIdentity.Event("consent-revoked","consent",revoked));
+        for (int i=0;i<2;i++) {
+            mvc.perform(post("/api/auth/apple/notifications").contentType("application/json")
+                    .content("{\"payload\":\"event\"}")).andExpect(status().isOk());
+            assertFalse(tokens.active(hash,user.getId(),java.time.Instant.now()));
+            assertEquals(user.getUsername(),tokens.resolveUsername(passwordToken));
+        }
+        mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isUnauthorized());
+        assertEquals(user.getId(),users.findByAppleSubject("consent").getId());
+        var again=call(challenge("consent",null),"sign-in","{}")
+                .andExpect(jsonPath("$.step").value("signedIn")).andReturn();
+        var newer=(org.springframework.mock.web.MockHttpSession)again.getRequest().getSession(false);
+        mvc.perform(post("/api/auth/mobile/token").session(newer).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post("/api/auth/apple/notifications").contentType("application/json")
+                .content("{\"payload\":\"event\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").session(newer)).andExpect(status().isOk());
+    }
 }
