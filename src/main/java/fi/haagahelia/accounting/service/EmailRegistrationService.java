@@ -65,7 +65,7 @@ public class EmailRegistrationService {
 
         Instant now = Instant.now();
         UUID challengeId = UUID.randomUUID();
-        limits.delivery(email, "registration");
+        var reservation = limits.delivery(email, "registration");
         var existing = codes.findByEmail(email);
         if (existing.isPresent() && now.isBefore(existing.get().getIssuedAt().plus(RESEND_DELAY))) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Wait before requesting another code");
@@ -82,7 +82,7 @@ public class EmailRegistrationService {
         }
         // Reserve the address before sending so concurrent requests cannot send multiple codes.
         entities.flush();
-        sender.send(email, code, challengeId);
+        reservation.send(() -> sender.send(email, code, challengeId));
         return challengeId;
     }
 

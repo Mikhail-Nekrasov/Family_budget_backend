@@ -21,23 +21,34 @@ public class RegistrationEmailSender {
     private final String apiKey;
     private final String from;
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RegistrationEmailSender.class);
+
+    @org.springframework.beans.factory.annotation.Autowired
     public RegistrationEmailSender(
             @Value("${RESEND_API_KEY:}") String apiKey,
             @Value("${REGISTRATION_EMAIL_FROM:Family Budget <onboarding@resend.dev>}") String from) {
+        this(apiKey, from, buildClient());
+    }
+
+    RegistrationEmailSender(String apiKey, String from, RestClient client) {
+        this.client = client;
         this.apiKey = apiKey;
         this.from = from;
+    }
+
+    private static RestClient buildClient() {
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(5));
-        this.client = RestClient.builder().baseUrl("https://api.resend.com").requestFactory(factory).build();
+        return RestClient.builder().baseUrl("https://api.resend.com").requestFactory(factory).build();
     }
 
     public void send(String email, String code, UUID challengeId) {
         deliver(email,"Your Family Budget verification code","Your verification code is " + code + ". It expires in 10 minutes.",challengeId);
     }
 
-    public void sendRecovery(String email,String code,UUID id) {
-        afterCommit(() -> send(email,code,id));
+    public void sendRecovery(String email,String code,UUID id,AuthLimits.Delivery reservation) {
+        afterCommit(() -> reservation.send(() -> send(email,code,id)));
     }
     public void notifyChange(String email,String message) {
         afterCommit(() -> deliver(email,"Family Budget security",message,UUID.randomUUID()));
@@ -54,21 +65,36 @@ public class RegistrationEmailSender {
     }
     private void deliver(String email,String subject,String text,UUID challengeId) {
         if (apiKey.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is unavailable");
+            log.warn("Mail delivery unavailable: missing configuration");
+            throw unavailable(false);
         }
-        try {
-            client.post().uri("/emails")
-                    .headers(headers -> headers.setBearerAuth(apiKey))
-                    .header("Idempotency-Key", "registration/" + challengeId)
-                    .body(Map.of(
-                            "from", from,
-                            "to", List.of(email),
-                            "subject", subject,
-                            "text", text))
-                    .retrieve().toBodilessEntity();
-        } catch (RestClientException exception) {
-            // Provider responses may include recipient details.
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is unavailable");
+        // Both attempts must use identical content and the same provider idempotency key.
+        var body = Map.of("from", from, "to", List.of(email), "subject", subject, "text", text);
+        for (int attempt=1; attempt<=2; attempt++) {
+            try {
+                client.post().uri("/emails")
+                        .headers(headers -> headers.setBearerAuth(apiKey))
+                        .header("Idempotency-Key", "registration/" + challengeId)
+                        .body(body).retrieve().toBodilessEntity();
+                log.info("Resend accepted message attempt={}",attempt);
+                return;
+            } catch (org.springframework.web.client.RestClientResponseException ex) {
+                int status=ex.getStatusCode().value();
+                log.warn("Resend response status={} attempt={}",status,attempt);
+                if (attempt==1 && (status==502 || status==503 || status==504)) continue;
+                throw unavailable(attempt>1 || status>=500 || status==408 || status==409);
+            } catch (org.springframework.web.client.ResourceAccessException ex) {
+                log.warn("Resend network failure attempt={}",attempt);
+                if (attempt==2) throw unavailable(true);
+            } catch (RestClientException ex) {
+                log.warn("Resend delivery status unknown");
+                throw unavailable(true);
+            }
         }
+    }
+
+    private ResponseStatusException unavailable(boolean uncertain) {
+        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                uncertain ? "EMAIL_STATUS_UNKNOWN" : "Email delivery is unavailable");
     }
 }

@@ -32,10 +32,21 @@ public class AuthLimits {
             }
         }
     }
-    public void delivery(String address, String purpose) {
+    public record Delivery(Runnable release) {
+        public void send(Runnable operation) {
+            try {
+                operation.run();
+            } catch (ResponseStatusException failure) {
+                if ("Email delivery is unavailable".equals(failure.getReason())) release.run();
+                throw failure;
+            }
+        }
+    }
+
+    public Delivery delivery(String address, String purpose) {
         String email = purpose + ":" + address;
         String bucket=MobileRefreshTokenService.hash(email);
-        locked("mail:"+email,()->{
+        return locked("mail:"+email,()->{
             long now=System.currentTimeMillis();
             if(java.util.concurrent.ThreadLocalRandom.current().nextInt(256)==0)
                 db.update("delete from auth_limit where updated_ms<? and until_ms<=?",now-86400000,now);
@@ -45,7 +56,9 @@ public class AuthLimits {
                     || times.size()>=5 && times.get(4)>now-3600000)
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Wait before requesting another code");
             db.update("insert into auth_delivery values(?,?)",bucket,now);
-            return true;
+            // Only release this reservation. A later successful code must retain its cooldown.
+            return new Delivery(() -> tx.executeWithoutResult(status ->
+                    db.update("delete from auth_delivery where bucket=? and sent_ms=?",bucket,now)));
         });
     }
     public static int delay(int count) {

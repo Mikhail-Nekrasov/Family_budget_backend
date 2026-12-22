@@ -129,12 +129,12 @@ public class AccountSecurityController {
                 (rs,i)->new Group(rs.getLong(1),rs.getString(2)),user.getId());
     }
     public record Device(UUID id,String name,Instant lastSeen,boolean current){}
-    public record Profile(boolean apple,boolean appleOnly,String username,String email,Instant registeredAt,List<Group> groups,List<Device> devices){}
+    public record Profile(String userId,boolean apple,boolean appleOnly,String username,String email,Instant registeredAt,List<Group> groups,List<Device> devices){}
     @GetMapping("/security")
     public Profile profile(Authentication auth,HttpServletRequest request){
         var u=users.findByUsername(auth.getName());
         var hash=current(request);
-        return new Profile(u.getAppleSubject()!=null,u.isAppleOnly(),u.getUsername(),u.getVerifiedEmail(),u.getRegisteredAt(),owned(u),
+        return new Profile(u.getId().toString(),u.getAppleSubject()!=null,u.isAppleOnly(),u.getUsername(),u.getVerifiedEmail(),u.getRegisteredAt(),owned(u),
                 db.query("select * from mobile_refresh_token where user_id=? and expires_at>current_timestamp order by last_seen desc",
                     (rs,i)->new Device(rs.getObject("device_id",UUID.class),rs.getString("device_name"),
                       rs.getTimestamp("last_seen").toInstant(),hash.equals(rs.getString("token_hash"))),u.getId()));

@@ -75,12 +75,12 @@ public class SecurityProofs {
         codes.requireCodeSecret();
         if(name==null){
             String email=codes.normalize(address);
-            limits.delivery(email, "reset");
+            var reservation = limits.delivery(email, "reset");
             var user=users.findByVerifiedEmail(email);
             if(user==null) return UUID.randomUUID();
             user=locked(user.getUsername());
             if(!email.equals(user.getVerifiedEmail()))return UUID.randomUUID();
-            return issue(user,"reset",email);
+            return issue(user,"reset",email, reservation);
         }
         if(purpose==null)throw invalid();
         if(!Set.of("email","password","delete").contains(purpose))throw invalid();
@@ -98,8 +98,8 @@ public class SecurityProofs {
             if(users.existsByVerifiedEmail(target)) throw new ResponseStatusException(HttpStatus.CONFLICT,"EMAIL_USED");
             db.update("delete from auth_proof where account_id=? and purpose='newEmail'",user.getId());
         }
-        limits.delivery(user.getVerifiedEmail(), purpose);
-        return issue(user,purpose,purpose.equals("email")?codes.normalize(address):user.getVerifiedEmail());
+        var reservation = limits.delivery(user.getVerifiedEmail(), purpose);
+        return issue(user,purpose,purpose.equals("email")?codes.normalize(address):user.getVerifiedEmail(), reservation);
     }
     // Called after verifying the linked Apple identity, with the account locked.
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -108,12 +108,12 @@ public class SecurityProofs {
         String target = codes.normalize(address);
         if (users.existsByVerifiedEmail(target))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "EMAIL_USED");
-        limits.delivery(target, "email");
+        var reservation = limits.delivery(target, "email");
         db.update("delete from auth_proof where account_id=? and purpose='email'", user.getId());
-        return issue(user, "newEmail", target);
+        return issue(user, "newEmail", target, reservation);
     }
 
-    private UUID issue(User user,String purpose,String target){
+    private UUID issue(User user,String purpose,String target,AuthLimits.Delivery reservation){
         var id=UUID.randomUUID();
         String code=String.format(Locale.ROOT,"%06d",rng.nextInt(1000000));
         db.update("delete from auth_proof where expires_ms<=? or (account_id=? and purpose=?)",
@@ -121,8 +121,8 @@ public class SecurityProofs {
         db.update("insert into auth_proof values(?,?,?,?,?,?,?,0,false)",id,purpose,user.getId(),target,
                 user.getSecurityVersion(),HexFormat.of().formatHex(codes.hash(id,code)),System.currentTimeMillis()+600000);
         String address=purpose.equals("newEmail")?target:user.getVerifiedEmail();
-        if(purpose.equals("reset")) mail.sendRecovery(address,code,id);
-        else mail.send(address,code,id);
+        if(purpose.equals("reset")) mail.sendRecovery(address,code,id,reservation);
+        else reservation.send(() -> mail.send(address,code,id));
         return id;
     }
     @Transactional
@@ -130,8 +130,8 @@ public class SecurityProofs {
         User user=locked(name);
         var p=read(id,"newEmail",false);
         if(user.getId()!=p.userId()||p.version()!=user.getSecurityVersion())throw invalid();
-        limits.delivery(p.destination(), "email");
-        return issue(user,"newEmail",p.destination());
+        var reservation = limits.delivery(p.destination(), "email");
+        return issue(user,"newEmail",p.destination(), reservation);
     }
     public record Proof(long userId,String destination,long version,String digest,int attempts){}
     private Proof read(UUID id,String purpose,boolean verified){
@@ -156,9 +156,9 @@ public class SecurityProofs {
             return null;
         }
         if(purpose.equals("email")){
-            limits.delivery(p.destination(), "email");
+            var reservation = limits.delivery(p.destination(), "email");
             db.update("delete from auth_proof where id=?",id);
-            return issue(user,"newEmail",p.destination());
+            return issue(user,"newEmail",p.destination(), reservation);
         }
         var token=UUID.randomUUID();
         db.update("update auth_proof set verified=true,digest=?,expires_ms=? where id=?",

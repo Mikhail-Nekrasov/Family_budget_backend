@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AppleIdentity {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AppleIdentity.class);
     private static final String ISSUER = "https://appleid.apple.com";
     private final String team, keyId, client, pem;
     private final RestClient http;
@@ -105,17 +106,28 @@ public class AppleIdentity {
 
     public Identity exchange(String code, String token, String nonce) {
         if (code == null || token == null || code.length()>4096 || token.length()>16384) throw invalid();
+        String stage = "verify-identity";
         try {
             var claims = verify(token);
             if (!nonce.equals(claims.getStringClaim("nonce"))) throw invalid();
+            stage = "exchange-code";
             Tokens result = form("token", "code", code).retrieve().body(Tokens.class);
+            stage = "verify-response";
             if (result == null || !claims.getSubject().equals(verify(result.id_token()).getSubject())) throw invalid();
             String email = "true".equals(String.valueOf(claims.getClaim("email_verified")))
                     ? claims.getStringClaim("email") : null;
             return new Identity(claims.getSubject(), email, result.refresh_token());
-        } catch (ResponseStatusException e) { throw e; }
-        catch (java.text.ParseException e) { throw invalid(); }
-        catch (Exception e) { throw unavailable(); }
+        } catch (ResponseStatusException | java.text.ParseException e) {
+            log.warn("Apple validation failed stage={}",stage);
+            if (e instanceof ResponseStatusException response) throw response;
+            throw invalid();
+        } catch (RestClientResponseException e) {
+            log.warn("Apple request failed stage={} status={}",stage,e.getStatusCode().value());
+            throw unavailable();
+        } catch (Exception e) {
+            log.warn("Apple unavailable stage={} type={}",stage,e.getClass().getSimpleName());
+            throw unavailable();
+        }
     }
 
     public void revoke(Identity identity) {

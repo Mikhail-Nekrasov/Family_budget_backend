@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/auth/apple")
 @lombok.RequiredArgsConstructor
 public class AppleAuthController {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AppleAuthController.class);
     private final AppleIdentity apple;
     private final SecurityProofs proofs;
     private final UserRepository users;
@@ -42,6 +43,7 @@ public class AppleAuthController {
         String nonce = UUID.randomUUID().toString();
         session.removeAttribute("applePending");
         session.setAttribute("appleChallenge", new Challenge(nonce, System.currentTimeMillis()+300000));
+        log.info("Apple challenge issued");
         return Map.of("nonce",nonce);
     }
 
@@ -114,10 +116,21 @@ public class AppleAuthController {
     @PostMapping("/email")
     @Transactional
     public UUID changeEmail(Authentication auth, @RequestBody Input input, HttpServletRequest request) {
-        var identity = identify(input, request.getSession());
-        var user = proofs.locked(auth.getName());
-        if (!identity.subject().equals(user.getAppleSubject())) throw invalid();
-        return proofs.startAppleEmail(user, input.email());
+        String stage = "verify-apple";
+        try {
+            var identity = identify(input, request.getSession());
+            stage = "match-account";
+            var user = proofs.locked(auth.getName());
+            if (!identity.subject().equals(user.getAppleSubject())) throw invalid();
+            stage = "prepare-and-send";
+            var id = proofs.startAppleEmail(user, input.email());
+            log.info("Apple email change code submitted");
+            return id;
+        } catch (RuntimeException e) {
+            log.warn("Apple email change failed stage={} result={}",stage,
+                    e instanceof ResponseStatusException r ? r.getStatusCode().value() : 500);
+            throw e;
+        }
     }
 
     @PostMapping("/manage")

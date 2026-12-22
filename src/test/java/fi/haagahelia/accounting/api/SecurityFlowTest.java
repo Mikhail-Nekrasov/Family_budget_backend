@@ -34,7 +34,7 @@ class SecurityFlowTest {
                 .andExpect(status().isOk()).andReturn().getResponse();
         UUID id = UUID.fromString(json.readTree(response.getContentAsString()).asString());
         var code = ArgumentCaptor.forClass(String.class);
-        verify(mail).sendRecovery(eq(email),code.capture(),eq(id));
+        verify(mail).sendRecovery(eq(email),code.capture(),eq(id),any());
         mvc.perform(post("/api/auth/recovery/verify").with(csrf()).contentType("application/json")
                 .content(json.writeValueAsString(java.util.Map.of("id",id,"code",code.getValue()))))
                 .andExpect(status().isOk());
@@ -80,7 +80,7 @@ class SecurityFlowTest {
         var device=tokens.issue(user.getUsername());
         UUID id=proofs.start(null,"reset",null,email);
         var code=ArgumentCaptor.forClass(String.class);
-        verify(mail).sendRecovery(eq(email),code.capture(),eq(id));
+        verify(mail).sendRecovery(eq(email),code.capture(),eq(id),any());
         UUID proof=proofs.verify(null,"reset",id,code.getValue());
         String password="Changed secret value";
         var input=new AccountSecurityController.Input("reset",null,password,id,null,proof,password,false);
@@ -187,5 +187,23 @@ class SecurityFlowTest {
         }
         mvc.perform(get("/api/auth/me").session(first)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me").session(second)).andExpect(status().isOk());
+    }
+
+    @Test void confirmedRejectionReleasesOnlyTheFailedReservation() {
+        var address = "rejected@example.org";
+        limits.delivery(address,"reset");
+        var delivery = limits.delivery(address,"email");
+        assertThrows(ResponseStatusException.class, () -> delivery.send(() -> {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Email delivery is unavailable");
+        }));
+        var retry = limits.delivery(address,"email");
+        assertThrows(ResponseStatusException.class, () -> retry.send(() -> {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "EMAIL_STATUS_UNKNOWN");
+        }));
+        for (String purpose : java.util.List.of("email","reset"))
+            assertEquals(429,assertThrows(ResponseStatusException.class,
+                () -> limits.delivery(address,purpose)).getStatusCode().value());
     }
 }
