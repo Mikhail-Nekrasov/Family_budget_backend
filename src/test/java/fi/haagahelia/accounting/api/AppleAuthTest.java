@@ -81,4 +81,51 @@ class AppleAuthTest {
         call(session,"manage","{\"action\":\"delete\"}").andExpect(status().isBadRequest());
         verify(apple,never()).revoke(any());
     }
+
+    @Test void appleEmailOnlyChallengesNewAddress() throws Exception {
+        String old="first@privaterelay.appleid.com";
+        String target="second@example.org";
+        var user=registration.registerApple("appleMail",old,"mail");
+        var login=call(challenge("mail",old),"sign-in","{}").andReturn();
+        var session=(org.springframework.mock.web.MockHttpSession)login.getRequest().getSession(false);
+        mvc.perform(post("/api/auth/mobile/token").session(session).with(csrf())).andExpect(status().isOk());
+        String body="{\"email\":\"second@example.org\"}";
+        call(session,"email",body).andExpect(status().isBadRequest());
+        call(session,"challenge","{}");
+        when(apple.exchange(any(),any(),anyString())).thenReturn(new AppleIdentity.Identity("wrong",old,"test"));
+        call(session,"email",body).andExpect(status().isBadRequest());
+        verifyNoInteractions(mail);
+        when(apple.exchange(any(),any(),anyString())).thenReturn(new AppleIdentity.Identity("mail",null,"test"));
+        call(session,"challenge","{}");
+        var id=call(session,"email",body).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var code=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mail).send(eq(target),code.capture(),any());
+        verifyNoMoreInteractions(mail);
+        assertEquals(old,users.findByAppleSubject("mail").getVerifiedEmail());
+        String proof="{\"purpose\":\"newEmail\",\"id\":"+id;
+        var token=mvc.perform(post("/api/auth/security/verify").with(csrf()).session(session)
+                .contentType("application/json").content(proof+",\"code\":\""+code.getValue()+"\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(post("/api/auth/security/finish").with(csrf()).session(session)
+                .contentType("application/json").content(proof+",\"token\":"+token+"}"))
+                .andExpect(status().isOk());
+        assertEquals(user.getId(),users.findByVerifiedEmail(target).getId());
+        assertTrue(users.findByAppleSubject("mail").isAppleOnly());
+        verify(mail, never()).send(eq(old),any(),any());
+    }
+
+    @Test void linkedAccountWithPasswordCannotSkipApple() throws Exception {
+        var u=registration.registerVerified("appleBoth","strong sample password","strong sample password","both@example.org");
+        u.setAppleSubject("both");
+        users.saveAndFlush(u);
+        var login=call(challenge("both",null),"sign-in","{}").andReturn();
+        var session=(org.springframework.mock.web.MockHttpSession)login.getRequest().getSession(false);
+        mvc.perform(post("/api/auth/security/code").session(session).with(csrf()).contentType("application/json")
+                .content("""
+                    {"purpose":"email","email":"bothnew@example.org","password":"strong sample password"}
+                    """)).andExpect(status().isForbidden());
+        call(session,"challenge","{}");
+        call(session,"email","{\"email\":\"bothnew@example.org\"}").andExpect(status().isOk());
+        verify(mail).send(eq("bothnew@example.org"),any(),any());
+    }
 }

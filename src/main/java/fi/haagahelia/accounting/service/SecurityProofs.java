@@ -85,6 +85,8 @@ public class SecurityProofs {
         if(purpose==null)throw invalid();
         if(!Set.of("email","password","delete").contains(purpose))throw invalid();
         User user=locked(name);
+        if ("email".equals(purpose) && user.getAppleSubject()!=null)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "APPLE_REQUIRED");
         checkPassword(name, user, password);
         if ("password".equals(purpose)) {
             policy.validate(next);
@@ -99,6 +101,18 @@ public class SecurityProofs {
         limits.delivery(user.getVerifiedEmail(), purpose);
         return issue(user,purpose,purpose.equals("email")?codes.normalize(address):user.getVerifiedEmail());
     }
+    // Called after verifying the linked Apple identity, with the account locked.
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public UUID startAppleEmail(User user, String address) {
+        codes.requireCodeSecret();
+        String target = codes.normalize(address);
+        if (users.existsByVerifiedEmail(target))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "EMAIL_USED");
+        limits.delivery(target, "email");
+        db.update("delete from auth_proof where account_id=? and purpose='email'", user.getId());
+        return issue(user, "newEmail", target);
+    }
+
     private UUID issue(User user,String purpose,String target){
         var id=UUID.randomUUID();
         String code=String.format(Locale.ROOT,"%06d",rng.nextInt(1000000));
@@ -133,7 +147,8 @@ public class SecurityProofs {
         if(name!=null && !Set.of("password","email","newEmail","delete").contains(purpose))throw invalid();
         var user=name==null?null:locked(name);
         Proof p=read(id,purpose,false);
-        if(user!=null && user.getId()!=p.userId())throw invalid();
+        if(user!=null && (user.getId()!=p.userId() || user.getSecurityVersion()!=p.version()))throw invalid();
+        if("email".equals(purpose) && user.getAppleSubject()!=null)throw invalid();
         if(p.attempts()>=5)throw invalid();
         if(code==null||!code.matches("[0-9]{6}")||!MessageDigest.isEqual(
                 HexFormat.of().parseHex(p.digest()),codes.hash(id,code))){

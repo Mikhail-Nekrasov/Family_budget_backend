@@ -35,7 +35,7 @@ public class AppleAuthController {
     private record Challenge(String nonce, long until) {}
     private record Pending(String subject, String email, Long account, long until) {}
     public record Input(String code, String token, String password, String confirmation,
-                        String username, Boolean archive, String action) {}
+                        String username, Boolean archive, String action, String email) {}
 
     @PostMapping("/challenge")
     public Map<String,String> challenge(HttpSession session) {
@@ -109,6 +109,15 @@ public class AppleAuthController {
         new HttpSessionSecurityContextRepository().saveContext(context,request,response);
         request.getSession().setAttribute("revision",user.getSecurityVersion());
         return Map.of("step","signedIn");
+    }
+
+    @PostMapping("/email")
+    @Transactional
+    public UUID changeEmail(Authentication auth, @RequestBody Input input, HttpServletRequest request) {
+        var identity = identify(input, request.getSession());
+        var user = proofs.locked(auth.getName());
+        if (!identity.subject().equals(user.getAppleSubject())) throw invalid();
+        return proofs.startAppleEmail(user, input.email());
     }
 
     @PostMapping("/manage")
