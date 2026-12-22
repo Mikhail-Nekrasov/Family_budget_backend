@@ -1,0 +1,166 @@
+package fi.haagahelia.accounting.api;
+
+import fi.haagahelia.accounting.model.User;
+import fi.haagahelia.accounting.repository.UserRepository;
+import fi.haagahelia.accounting.service.*;
+import jakarta.servlet.http.*;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/auth/apple")
+@lombok.RequiredArgsConstructor
+public class AppleAuthController {
+    private final AppleIdentity apple;
+    private final SecurityProofs proofs;
+    private final UserRepository users;
+    private final UserDetailsServiceImpl principals;
+    private final EmailRegistrationService emails;
+    private final RegistrationService registrations;
+    private final AccountErasure erasure;
+    private final AuthLimits limits;
+    private final PasswordPolicy policy;
+    private final PasswordEncoder passwords;
+    private final JdbcTemplate db;
+
+    private record Challenge(String nonce, long until) {}
+    private record Pending(String subject, String email, Long account, long until) {}
+    public record Input(String code, String token, String password, String confirmation,
+                        String username, Boolean archive, String action) {}
+
+    @PostMapping("/challenge")
+    public Map<String,String> challenge(HttpSession session) {
+        String nonce = UUID.randomUUID().toString();
+        session.removeAttribute("applePending");
+        session.setAttribute("appleChallenge", new Challenge(nonce, System.currentTimeMillis()+300000));
+        return Map.of("nonce",nonce);
+    }
+
+    private AppleIdentity.Identity identify(Input input, HttpSession session) {
+        synchronized (session) {
+            Object value = session.getAttribute("appleChallenge");
+            session.removeAttribute("appleChallenge");
+            if (!(value instanceof Challenge challenge) || challenge.until() < System.currentTimeMillis())
+                throw invalid();
+            return apple.exchange(input.code(), input.token(), challenge.nonce());
+        }
+    }
+
+    @PostMapping("/sign-in")
+    @Transactional
+    public Map<String,String> login(@RequestBody Input input, HttpServletRequest request, HttpServletResponse response) {
+        var session = request.getSession();
+        var identity = identify(input, session);
+        User linked = users.findByAppleSubject(identity.subject());
+        if (linked != null) {
+            var user = proofs.locked(linked.getUsername());
+            if (!identity.subject().equals(user.getAppleSubject())) throw invalid();
+            return authenticate(user, request, response);
+        }
+        String email = emails.normalize(identity.email());
+        User account = users.findByVerifiedEmail(email);
+        if (account != null && account.getAppleSubject()!=null) throw conflict();
+        session.setAttribute("applePending", new Pending(identity.subject(), email,
+                account==null ? null : account.getId(), System.currentTimeMillis()+300000));
+        return Map.of("step", account==null ? "register" : "link");
+    }
+
+    @PostMapping("/complete")
+    @Transactional
+    public Map<String,String> complete(@RequestBody Input input, HttpServletRequest request, HttpServletResponse response) {
+        var session = request.getSession();
+        if (!(session.getAttribute("applePending") instanceof Pending pending)
+                || pending.until()<System.currentTimeMillis()) throw invalid();
+        if (users.findByAppleSubject(pending.subject())!=null) throw conflict();
+        User user;
+        if (pending.account()==null) {
+            if (users.existsByVerifiedEmail(pending.email())) throw conflict();
+            user = registrations.registerApple(input.username(),pending.email(),pending.subject());
+        } else {
+            var existing = users.findByVerifiedEmail(pending.email());
+            if (existing==null) throw invalid();
+            user = proofs.locked(existing.getUsername());
+            if (!user.getId().equals(pending.account()) || !pending.email().equals(user.getVerifiedEmail())
+                    || user.getAppleSubject()!=null) throw conflict();
+            proofs.checkPassword(user.getUsername(),user,input.password());
+            limits.success(user.getUsername());
+            user.setAppleSubject(pending.subject());
+        }
+        users.flush();
+        return authenticate(user,request,response);
+    }
+
+    private Map<String,String> authenticate(User user, HttpServletRequest request, HttpServletResponse response) {
+        var principal = principals.loadUserByUsername(user.getUsername());
+        request.getSession().invalidate();
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, principal.getAuthorities()));
+        SecurityContextHolder.setContext(context);
+        new HttpSessionSecurityContextRepository().saveContext(context,request,response);
+        request.getSession().setAttribute("revision",user.getSecurityVersion());
+        return Map.of("step","signedIn");
+    }
+
+    @PostMapping("/manage")
+    @Transactional
+    public void manage(Authentication auth, @RequestBody Input input, HttpServletRequest request) {
+        var session = request.getSession();
+        var identity = identify(input,session);
+        var user = proofs.locked(auth.getName());
+        if ("link".equals(input.action())) {
+            if (user.getAppleSubject()!=null || users.findByAppleSubject(identity.subject())!=null) throw conflict();
+            proofs.checkPassword(auth.getName(),user,input.password());
+            limits.success(auth.getName());
+            user.setAppleSubject(identity.subject());
+        } else {
+            if (!identity.subject().equals(user.getAppleSubject()) || input.action()==null) throw invalid();
+            switch (input.action()) {
+                case "password" -> {
+                    if (!user.isAppleOnly() || !Objects.equals(input.password(),input.confirmation())) throw invalid();
+                    policy.validate(input.password());
+                    user.setPassword(passwords.encode(input.password()));
+                    user.setAppleOnly(false);
+                }
+                case "unlink" -> {
+                    if (user.isAppleOnly() || user.getVerifiedEmail().endsWith("@privaterelay.appleid.com"))
+                        throw conflict();
+                    apple.revoke(identity);
+                    user.setAppleSubject(null);
+                }
+                case "delete" -> {
+                    if (!Boolean.TRUE.equals(input.archive()) && !db.queryForList(
+                            "select id from budget_group where owner_id=? and archived_at is null",user.getId()).isEmpty())
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,"GROUPS");
+                    erasure.erase(user);
+                    users.flush();
+                    apple.revoke(identity);
+                    session.invalidate();
+                    return;
+                }
+                default -> throw invalid();
+            }
+        }
+        db.update("delete from mobile_refresh_token where user_id=? and token_hash<>?",
+                user.getId(),session.getAttribute("mobile"));
+        user.setSecurityVersion(user.getSecurityVersion()+1);
+        request.changeSessionId();
+        session.setAttribute("revision",user.getSecurityVersion());
+    }
+
+    private static ResponseStatusException invalid() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST,"APPLE_INVALID");
+    }
+    private static ResponseStatusException conflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,"APPLE_CONFLICT");
+    }
+}

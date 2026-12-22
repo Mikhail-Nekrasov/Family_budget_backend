@@ -79,6 +79,21 @@ public class RegistrationService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_USERNAME");
             policy.validate(password);
         }
+        return create(username, password, verifiedEmail);
+    }
+
+    @Transactional
+    public User registerApple(String username, String email, String subject) {
+        if (username == null || username.isBlank() || username.contains("@") ||
+                !username.equals(username.strip()) || username.length() > 255)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_USERNAME");
+        var user = create(username, java.util.UUID.randomUUID().toString(), email);
+        user.setAppleOnly(true);
+        user.setAppleSubject(subject);
+        return user;
+    }
+
+    private User create(String username, String password, String verifiedEmail) {
         if (userRepository.findByUsername(username) != null) {
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,

@@ -34,7 +34,7 @@ public class SecurityProofs {
     private static ResponseStatusException invalid(){
         return new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_CODE");
     }
-    private void checkPassword(String name, User user, String password) {
+    public void checkPassword(String name, User user, String password) {
         if(limits.attempt("user:"+name,false)>0)
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"LOGIN_LIMIT");
         if(password==null || !passwords.matches(password,user.getPassword())){

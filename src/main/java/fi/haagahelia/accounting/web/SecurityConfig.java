@@ -122,6 +122,7 @@ public class SecurityConfig {
                     "/api/auth/email/register/verify",
                     "/api/auth/email/register/complete",
                     "/api/auth/email/login",
+                    "/api/auth/apple/challenge", "/api/auth/apple/sign-in", "/api/auth/apple/complete",
                     "/api/auth/recovery/**",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",

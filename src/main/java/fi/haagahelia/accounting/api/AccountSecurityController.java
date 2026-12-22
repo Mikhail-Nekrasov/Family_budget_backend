@@ -62,6 +62,7 @@ public class AccountSecurityController {
         if(passwords.matches(input.password(),user.getPassword()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"REUSED_PASSWORD");
         user.setPassword(passwords.encode(input.password()));
+        user.setAppleOnly(false);
         limits.success(user.getUsername());
         mail.notifyChange(user.getVerifiedEmail(),"Your Family Budget password was changed.");
     }
@@ -94,6 +95,7 @@ public class AccountSecurityController {
                 mail.notifyChange(user.getVerifiedEmail(),message);
             }
             case "delete" -> {
+                if(user.getAppleSubject()!=null) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"APPLE_REQUIRED");
                 if(!Boolean.TRUE.equals(input.archive()) && !owned(user).isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"GROUPS");
                 erasure.erase(user);
                 request.getSession().invalidate();
@@ -127,12 +129,12 @@ public class AccountSecurityController {
                 (rs,i)->new Group(rs.getLong(1),rs.getString(2)),user.getId());
     }
     public record Device(UUID id,String name,Instant lastSeen,boolean current){}
-    public record Profile(String username,String email,Instant registeredAt,List<Group> groups,List<Device> devices){}
+    public record Profile(boolean apple,boolean appleOnly,String username,String email,Instant registeredAt,List<Group> groups,List<Device> devices){}
     @GetMapping("/security")
     public Profile profile(Authentication auth,HttpServletRequest request){
         var u=users.findByUsername(auth.getName());
         var hash=current(request);
-        return new Profile(u.getUsername(),u.getVerifiedEmail(),u.getRegisteredAt(),owned(u),
+        return new Profile(u.getAppleSubject()!=null,u.isAppleOnly(),u.getUsername(),u.getVerifiedEmail(),u.getRegisteredAt(),owned(u),
                 db.query("select * from mobile_refresh_token where user_id=? and expires_at>current_timestamp order by last_seen desc",
                     (rs,i)->new Device(rs.getObject("device_id",UUID.class),rs.getString("device_name"),
                       rs.getTimestamp("last_seen").toInstant(),hash.equals(rs.getString("token_hash"))),u.getId()));

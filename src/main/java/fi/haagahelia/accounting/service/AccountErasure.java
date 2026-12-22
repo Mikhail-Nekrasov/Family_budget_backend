@@ -79,6 +79,8 @@ public class AccountErasure {
         user.setUsername(anonymous);
         user.setPassword("!");
         user.setVerifiedEmail(null);
+        user.setAppleSubject(null);
+        user.setAppleOnly(false);
         user.setRegisteredAt(null);
         user.setSecurityVersion(user.getSecurityVersion()+1);
     }

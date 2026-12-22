@@ -31,6 +31,12 @@ public class User {
     private String password;
     private java.time.Instant registeredAt = java.time.Instant.now();
     private long securityVersion;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name="apple_subject", unique=true)
+    private String appleSubject;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name="apple_only", nullable=false)
+    private boolean appleOnly;
 
     @Column(name = "verified_email", unique = true, length = 254)
     private String verifiedEmail;
