@@ -206,4 +206,39 @@ class SecurityFlowTest {
             assertEquals(429,assertThrows(ResponseStatusException.class,
                 () -> limits.delivery(address,purpose)).getStatusCode().value());
     }
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate deviceDb;
+
+    @Test void newDeviceUsesPreviousLanguageAndSurvivesLogout() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        var original=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        var first=UUID.randomUUID();
+        var second=UUID.randomUUID();
+        String email="device-language@example.org";
+        try {
+            request.addHeader("X-App-Language","ru");
+            request.addHeader("X-Installation-Id",first.toString());
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+            var user=registration.registerVerified("devLanguage","strong sample password","strong sample password",email);
+            tokens.issue(user.getUsername(),"Phone",first,null);
+            verifyNoInteractions(mail);
+            request.removeHeader("X-App-Language");
+            request.addHeader("X-App-Language","vi");
+            var token=tokens.issue(user.getUsername(),"iPhone 13",second,null);
+            var message=ArgumentCaptor.forClass(SecurityMail.Message.class);
+            verify(mail).notifyChange(eq(email),message.capture());
+            assertEquals("Новый вход в Family Budget",message.getValue().subject());
+            assertTrue(message.getValue().body().contains("iPhone 13"));
+            tokens.revoke(token);
+            tokens.issue(user.getUsername(),"iPhone 13",second,null);
+            verifyNoMoreInteractions(mail);
+            deviceDb.update("update known_installation set seen_at=? where account_id=?",
+                java.sql.Timestamp.from(java.time.Instant.now().minus(java.time.Duration.ofDays(91))),user.getId());
+            tokens.issue(user.getUsername(),"iPhone 13",second,null);
+            verify(mail,times(2)).notifyChange(eq(email),any(SecurityMail.Message.class));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(original);
+        }
+    }
 }

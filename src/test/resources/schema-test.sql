@@ -26,3 +26,4 @@ CREATE TABLE IF NOT EXISTS auth_proof (
  verified BOOLEAN NOT NULL, UNIQUE(account_id,purpose)
 );
 CREATE TABLE IF NOT EXISTS erased_device (digest VARCHAR(64) PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS known_installation(account_id BIGINT NOT NULL, installation_hash VARCHAR(64) NOT NULL, seen_at TIMESTAMP WITH TIME ZONE NOT NULL, PRIMARY KEY(account_id,installation_hash));

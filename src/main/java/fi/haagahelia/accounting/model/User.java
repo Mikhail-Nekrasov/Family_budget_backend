@@ -34,6 +34,8 @@ public class User {
     @com.fasterxml.jackson.annotation.JsonIgnore
     @Column(name="apple_subject", unique=true)
     private String appleSubject;
+    @Column(name="preferred_language",length=2)
+    private String preferredLanguage;
     @Column(name="apple_revoked_at_ms", nullable=false)
     private long appleRevokedAtMs;
     @com.fasterxml.jackson.annotation.JsonIgnore

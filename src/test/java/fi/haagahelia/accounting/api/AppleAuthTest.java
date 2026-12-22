@@ -89,6 +89,8 @@ class AppleAuthTest {
         var login=call(challenge("mail",old),"sign-in","{}").andReturn();
         var session=(org.springframework.mock.web.MockHttpSession)login.getRequest().getSession(false);
         mvc.perform(post("/api/auth/mobile/token").session(session).with(csrf())).andExpect(status().isOk());
+        verify(mail).notifyChange(eq(old),argThat((SecurityMail.Message m) -> m.subject().equals("New login to Family Budget")));
+        clearInvocations(mail);
         String body="{\"email\":\"second@example.org\"}";
         call(session,"email",body).andExpect(status().isBadRequest());
         call(session,"challenge","{}");
@@ -112,6 +114,8 @@ class AppleAuthTest {
         assertEquals(user.getId(),users.findByVerifiedEmail(target).getId());
         assertTrue(users.findByAppleSubject("mail").isAppleOnly());
         verify(mail, never()).send(eq(old),any(),any());
+        verify(mail).notifyChange(eq(old),argThat((SecurityMail.Message m) -> m.body().contains("se***@example.org") && !m.body().contains(target)));
+        verify(mail).notifyChange(target,SecurityMail.Event.NEW_EMAIL);
     }
 
     @Test void linkedAccountWithPasswordCannotSkipApple() throws Exception {

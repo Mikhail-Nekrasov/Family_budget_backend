@@ -27,7 +27,12 @@ public class MobileRefreshTokenService {
     public boolean active(String hash,Long user,Instant now){
         var token=tokens.findById(hash).orElse(null);
         if(token==null || !token.getUserId().equals(user) || !token.getExpiresAt().isAfter(now)) return false;
-        if(token.getLastSeen().isBefore(now.minusSeconds(60))) token.touch(now);
+        if(token.getLastSeen().isBefore(now.minusSeconds(60))) {
+            token.touch(now);
+            db.update("update known_installation set seen_at=? where account_id=? and installation_hash="+
+                    "(select installation_hash from mobile_refresh_token where token_hash=?)",
+                    java.sql.Timestamp.from(now),user,hash);
+        }
         return true;
     }
     public Long appleLoginMs(String raw) {
@@ -38,12 +43,14 @@ public class MobileRefreshTokenService {
     }
     public long revision(String name){return users.findByUsername(name).getSecurityVersion();}
 
+    private final RegistrationEmailSender mail;
     private final SecureRandom random = new SecureRandom();
     private final MobileRefreshTokenRepository tokens;
     private final UserRepository users;
 
     public MobileRefreshTokenService(org.springframework.jdbc.core.JdbcTemplate db,
-            MobileRefreshTokenRepository tokens, UserRepository users) {
+            MobileRefreshTokenRepository tokens, UserRepository users, RegistrationEmailSender mail) {
+        this.mail=mail;
         this.db = db;
         this.tokens = tokens;
         this.users = users;
@@ -80,6 +87,18 @@ public class MobileRefreshTokenService {
             Long revoked = db.queryForObject("select apple_revoked_at_ms from users where id=? for update", Long.class, user.getId());
             if (appleLoginMs != null && appleLoginMs <= revoked) throw invalidToken();
             stored.setAppleLoginMs(appleLoginMs);
+            // The account row lock serializes concurrent token requests for this installation.
+            db.update("delete from known_installation where account_id=? and seen_at<=?",
+                    user.getId(),java.sql.Timestamp.from(now.minus(Duration.ofDays(90))));
+            int known=db.update("update known_installation set seen_at=? where account_id=? and installation_hash=?",
+                    java.sql.Timestamp.from(now),user.getId(),key);
+            if (known==0) {
+                db.update("insert into known_installation(account_id,installation_hash,seen_at) values(?,?,?)",
+                        user.getId(),key,java.sql.Timestamp.from(now));
+                if (user.getVerifiedEmail()!=null) mail.notifyChange(user.getVerifiedEmail(),
+                        SecurityMail.device(user.getPreferredLanguage(),stored.getDeviceName(),now));
+            }
+            if (user.getPreferredLanguage()==null) user.setPreferredLanguage(SecurityMail.current());
             db.update("delete from mobile_refresh_token where user_id=? and (installation_hash=? or token_hash=?)",
                     user.getId(), key, previousHash);
             stored.setInstallationHash(key);

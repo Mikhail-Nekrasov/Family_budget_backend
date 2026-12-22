@@ -44,14 +44,21 @@ public class RegistrationEmailSender {
     }
 
     public void send(String email, String code, UUID challengeId) {
-        deliver(email,"Your Family Budget verification code","Your verification code is " + code + ". It expires in 10 minutes.",challengeId);
+        var message = SecurityMail.code(code);
+        deliver(email,message.subject(),message.body(),challengeId);
     }
 
     public void sendRecovery(String email,String code,UUID id,AuthLimits.Delivery reservation) {
-        afterCommit(() -> reservation.send(() -> send(email,code,id)));
+        // Capture the request language before leaving the servlet thread.
+        var message = SecurityMail.code(code);
+        afterCommit(() -> reservation.send(() -> deliver(email,message.subject(),message.body(),id)));
     }
-    public void notifyChange(String email,String message) {
-        afterCommit(() -> deliver(email,"Family Budget security",message,UUID.randomUUID()));
+    public void notifyChange(String email,SecurityMail.Event event) {
+        notifyChange(email,SecurityMail.change(event,null));
+    }
+    public void notifyChange(String email,SecurityMail.Message message) {
+        if (email == null || email.isBlank()) return;
+        afterCommit(() -> deliver(email,message.subject(),message.body(),UUID.randomUUID()));
     }
     private void afterCommit(Runnable send) {
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

@@ -38,4 +38,30 @@ class MailRetryTest {
         assertEquals("EMAIL_STATUS_UNKNOWN",error.getReason());
         server.verify();
     }
+
+    @Test void localizesAllTemplatesAndMasksDestination() {
+        var original=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        var subjects=new java.util.HashSet<String>();
+        try {
+            for (String lang:java.util.List.of("en","ru","fr","fi","es","vi")) {
+                var request = new org.springframework.mock.web.MockHttpServletRequest();
+                request.addHeader("X-App-Language",lang);
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+                var code=SecurityMail.code("012345");
+                assertTrue(code.body().contains("012345"));
+                subjects.add(code.subject());
+                for(var event:SecurityMail.Event.values()) {
+                    if(event==SecurityMail.Event.DEVICE) continue;
+                    var text=SecurityMail.change(event,"mikhail@example.org").body();
+                    assertFalse(text.contains("mikhail"));
+                    if(event==SecurityMail.Event.OLD_EMAIL)assertTrue(text.contains("mi***@example.org"));
+                }
+            }
+            assertEquals(6,subjects.size());
+            assertEquals("en",SecurityMail.language("xx"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(original);
+        }
+    }
 }

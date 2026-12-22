@@ -55,7 +55,18 @@ public class AccountSecurityController {
     public UUID verify(Authentication auth,@RequestBody Input input){
         return check(auth.getName(),input.purpose(),input);
     }
-    private void password(User user,Input input){
+    public record Language(String userId,String language) {}
+    @PostMapping("/security/language")
+    @Transactional
+    public void language(Authentication auth,@RequestBody Language input) {
+        var user=proofs.locked(auth.getName());
+        if (!user.getId().toString().equals(input.userId()) ||
+                !SecurityMail.language(input.language()).equals(input.language()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_LANGUAGE");
+        user.setPreferredLanguage(input.language());
+    }
+
+    private void password(User user,Input input,SecurityMail.Event event){
         if(!Objects.equals(input.password(),input.confirmation()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"MISMATCH");
         policy.validate(input.password());
@@ -64,13 +75,13 @@ public class AccountSecurityController {
         user.setPassword(passwords.encode(input.password()));
         user.setAppleOnly(false);
         limits.success(user.getUsername());
-        mail.notifyChange(user.getVerifiedEmail(),"Your Family Budget password was changed.");
+        mail.notifyChange(user.getVerifiedEmail(),event);
     }
     @Transactional
     @PostMapping("/recovery/finish")
     public void finishRecovery(@RequestBody Input input){
         var user=proofs.consume(null,"reset",input.id(),input.token()).user();
-        password(user,input);
+        password(user,input,SecurityMail.Event.RESET);
         user.setSecurityVersion(user.getSecurityVersion()+1);
         db.update("delete from mobile_refresh_token where user_id=?",user.getId());
     }
@@ -85,14 +96,14 @@ public class AccountSecurityController {
         var result=proofs.consume(auth.getName(),input.purpose(),input.id(),input.token());
         var user=result.user();
         switch(input.purpose()){
-            case "password" -> password(user,input);
+            case "password" -> password(user,input,SecurityMail.Event.PASSWORD);
             case "newEmail" -> {
                 if(users.existsByVerifiedEmail(result.destination()))
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"EMAIL_USED");
-                String message="The email address on your Family Budget account was changed.";
+                var message=SecurityMail.change(SecurityMail.Event.OLD_EMAIL,result.destination());
                 mail.notifyChange(user.getVerifiedEmail(),message);
                 user.setVerifiedEmail(result.destination());
-                mail.notifyChange(user.getVerifiedEmail(),message);
+                mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.NEW_EMAIL);
             }
             case "delete" -> {
                 if(user.getAppleSubject()!=null) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"APPLE_REQUIRED");

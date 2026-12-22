@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 @lombok.RequiredArgsConstructor
 public class AppleAuthController {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AppleAuthController.class);
+    private final RegistrationEmailSender mail;
     private final AppleIdentity apple;
     private final SecurityProofs proofs;
     private final UserRepository users;
@@ -114,6 +115,7 @@ public class AppleAuthController {
             proofs.checkPassword(user.getUsername(),user,input.password());
             limits.success(user.getUsername());
             user.setAppleSubject(pending.subject());
+            mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.LINK);
         }
         users.flush();
         return authenticate(user,request,response);
@@ -163,6 +165,7 @@ public class AppleAuthController {
             proofs.checkPassword(auth.getName(),user,input.password());
             limits.success(auth.getName());
             user.setAppleSubject(identity.subject());
+            mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.LINK);
         } else {
             if (!identity.subject().equals(user.getAppleSubject()) || input.action()==null) throw invalid();
             switch (input.action()) {
@@ -171,12 +174,14 @@ public class AppleAuthController {
                     policy.validate(input.password());
                     user.setPassword(passwords.encode(input.password()));
                     user.setAppleOnly(false);
+                    mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.PASSWORD);
                 }
                 case "unlink" -> {
                     if (user.isAppleOnly() || user.getVerifiedEmail().endsWith("@privaterelay.appleid.com"))
                         throw conflict();
                     apple.revoke(identity);
                     user.setAppleSubject(null);
+                    mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.UNLINK);
                 }
                 case "delete" -> {
                     if (!Boolean.TRUE.equals(input.archive()) && !db.queryForList(

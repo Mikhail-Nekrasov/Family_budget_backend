@@ -9,12 +9,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AccountErasure {
     private final JdbcTemplate db;
-    public AccountErasure(JdbcTemplate db){this.db=db;}
+    private final RegistrationEmailSender mail;
+    public AccountErasure(JdbcTemplate db,RegistrationEmailSender mail){this.db=db;this.mail=mail;}
 
     // Preserve immutable author and audit FKs. Never reassign the old ID to a new login.
     @Transactional
     public void erase(User user) {
         long id=user.getId();
+        mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.DELETE);
+        user.setPreferredLanguage(null);
+        db.update("delete from known_installation where account_id=?",id);
         String anonymous="Deleted-"+UUID.randomUUID();
         db.update("insert into erased_device select token_hash from mobile_refresh_token where user_id=?",id);
         db.update("delete from mobile_refresh_token where user_id=?",id);
