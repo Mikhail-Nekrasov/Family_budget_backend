@@ -17,6 +17,7 @@ import fi.haagahelia.accounting.repository.UserRepository;
 public class RegistrationService {
 
     private final org.springframework.jdbc.core.JdbcTemplate db;
+    private final RegistrationEmailSender mail;
     private final PasswordPolicy policy;
     @org.springframework.beans.factory.annotation.Value("${budget.security.legacy-registration:false}") private boolean legacy;
     private final UserRepository userRepository;
@@ -28,7 +29,8 @@ public class RegistrationService {
             UserRepository userRepository,
                                RoleRepository roleRepository,
                                PasswordEncoder passwordEncoder,
-                               RegistrationCategoryService registrationCategories) {
+                               RegistrationCategoryService registrationCategories, RegistrationEmailSender mail) {
+        this.mail=mail;
         this.db=db;
         this.policy = policy;
         this.userRepository = userRepository;
@@ -126,6 +128,7 @@ public class RegistrationService {
                     saved.getId(), MobileRefreshTokenService.hash(saved.getId()+":"+installation));
         }
         registrationCategories.createForNewUser(saved);
+        if (verifiedEmail != null) mail.welcome(verifiedEmail);
         return saved;
     }
 }

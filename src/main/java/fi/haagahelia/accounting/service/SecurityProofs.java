@@ -123,7 +123,7 @@ public class SecurityProofs {
                 user.getSecurityVersion(),HexFormat.of().formatHex(codes.hash(id,code)),System.currentTimeMillis()+600000);
         String address=purpose.equals("newEmail")?target:user.getVerifiedEmail();
         if(purpose.equals("reset")) mail.sendRecovery(address,code,id,reservation);
-        else reservation.send(() -> mail.send(address,code,id));
+        else reservation.send(() -> mail.sendProof(address,code,id,purpose));
         return id;
     }
     @Transactional

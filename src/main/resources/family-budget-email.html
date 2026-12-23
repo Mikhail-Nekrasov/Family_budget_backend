@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{title}</title>
+<style>
+:root{color-scheme:light dark}
+@media (prefers-color-scheme:dark){
+  .paper{background-color:#111822!important;background-image:url('{art}pattern-dark.jpg')!important}
+  .card{background:#1b2535!important;color:#f3f6ff!important}
+  .muted{color:#bcc9dc!important;border-color:#344054!important}
+  .code{background:#263b60!important;color:#a5c1ff!important}
+  .site{color:#a5c1ff!important}
+  .light{display:none!important}
+  .dark{display:block!important;max-height:none!important;overflow:visible!important}
+}
+</style>
+</head>
+<body style="margin:0;padding:0">
+<table width="100%" role="presentation" cellspacing="0" cellpadding="0" border="0">
+<tr><td class="paper" align="center" bgcolor="#f1f4f9" background="{art}pattern.jpg" style="background-image:url('{art}pattern.jpg');background-size:510px auto;background-position:center;padding:29px 14px 24px;font-family:Arial,sans-serif;text-align:center">
+<img class="light" src="{art}logo.png" width="220" alt="Family Budget" style="display:block;max-width:85%;height:auto;margin:0 auto">
+<!--[if !mso]><!--><img class="dark" src="{art}logo-dark.png" width="220" alt="Family Budget" style="display:none;max-height:0;overflow:hidden;max-width:85%;height:auto;margin:0 auto"><!--<![endif]-->
+<img src="{art}{panda}.png" width="125" alt="" style="display:block;margin:15px auto 14px;height:auto">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:475px;margin:0 auto">
+<tr><td class="card" align="center" bgcolor="#ffffff" style="padding:25px 22px;color:#17233b;border-radius:25px;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;text-align:center;overflow-wrap:anywhere">
+<h1 style="font-size:25px;line-height:1.17;letter-spacing:-.55px;margin:0 0 12px">{title}</h1>
+<div>{body}</div>
+{action}
+{warning}
+</td></tr></table>
+<div style="margin-top:19px"><a class="site" href="https://pandabudget.app" style="color:#2456bf;text-decoration:none;font-size:13px;font-weight:bold">pandabudget.app</a></div>
+</td></tr></table>
+</body></html>

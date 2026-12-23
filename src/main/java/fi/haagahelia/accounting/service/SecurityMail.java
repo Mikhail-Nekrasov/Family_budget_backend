@@ -9,7 +9,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 public final class SecurityMail {
     private SecurityMail() {}
     public enum Event { PASSWORD, RESET, OLD_EMAIL, NEW_EMAIL, LINK, UNLINK, DELETE, DEVICE }
-    public record Message(String subject, String body) {
+    public record Message(String subject, String body, String html) {
         @Override public String toString() { return "Family Budget message"; }
     }
     private static String header(String name) {
@@ -26,13 +26,12 @@ public final class SecurityMail {
         if (id == null) return null;
         try { return UUID.fromString(id); } catch (IllegalArgumentException ignored) { return null; }
     }
-    private static ResourceBundle copy(String lang) {
+    static ResourceBundle copy(String lang) {
         return ResourceBundle.getBundle("securitymail",Locale.forLanguageTag(language(lang)),
             ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES));
     }
     static Message code(String code) {
-        var words = copy(current());
-        return new Message(words.getString("codeTitle"),words.getString("code").formatted(code));
+        return BrandedMail.code(current(), "registration", code);
     }
     public static Message change(Event event, String destination) {
         var words = copy(current());
@@ -42,7 +41,7 @@ public final class SecurityMail {
             String masked = at < 1 ? "***" : destination.substring(0,Math.min(2,at-1))+"***"+destination.substring(at);
             body = body.formatted(masked);
         }
-        return new Message(words.getString("title"),body);
+        return BrandedMail.event(current(),event,body);
     }
     static Message device(String lang,String name,Instant now) {
         var words = copy(lang);
@@ -53,6 +52,6 @@ public final class SecurityMail {
             if (minutes >= -720 && minutes <= 840) offset = ZoneOffset.ofTotalSeconds(minutes*60);
         } catch (NumberFormatException ignored) { /* Default to UTC. */ }
         String time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm 'UTC'xxx",Locale.ROOT).withZone(offset).format(now);
-        return new Message(words.getString("deviceTitle"),words.getString("DEVICE").formatted(model,time));
+        return BrandedMail.event(lang,Event.DEVICE,words.getString("DEVICE").formatted(model,time));
     }
 }

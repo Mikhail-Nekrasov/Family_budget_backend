@@ -45,20 +45,28 @@ public class RegistrationEmailSender {
 
     public void send(String email, String code, UUID challengeId) {
         var message = SecurityMail.code(code);
-        deliver(email,message.subject(),message.body(),challengeId);
+        deliver(email,message,challengeId);
+    }
+
+    public void sendProof(String email, String code, UUID id, String purpose) {
+        deliver(email, BrandedMail.code(SecurityMail.current(),purpose,code), id);
+    }
+
+    public void welcome(String email) {
+        if (email != null && !email.isBlank()) notifyChange(email, BrandedMail.welcome(SecurityMail.current()));
     }
 
     public void sendRecovery(String email,String code,UUID id,AuthLimits.Delivery reservation) {
         // Capture the request language before leaving the servlet thread.
-        var message = SecurityMail.code(code);
-        afterCommit(() -> reservation.send(() -> deliver(email,message.subject(),message.body(),id)));
+        var message = BrandedMail.code(SecurityMail.current(),"reset",code);
+        afterCommit(() -> reservation.send(() -> deliver(email,message,id)));
     }
     public void notifyChange(String email,SecurityMail.Event event) {
         notifyChange(email,SecurityMail.change(event,null));
     }
     public void notifyChange(String email,SecurityMail.Message message) {
         if (email == null || email.isBlank()) return;
-        afterCommit(() -> deliver(email,message.subject(),message.body(),UUID.randomUUID()));
+        afterCommit(() -> deliver(email,message,UUID.randomUUID()));
     }
     private void afterCommit(Runnable send) {
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
@@ -70,13 +78,13 @@ public class RegistrationEmailSender {
                 }); }
             });
     }
-    private void deliver(String email,String subject,String text,UUID challengeId) {
+    private void deliver(String email,SecurityMail.Message message,UUID challengeId) {
         if (apiKey.isBlank()) {
             log.warn("Mail delivery unavailable: missing configuration");
             throw unavailable(false);
         }
         // Both attempts must use identical content and the same provider idempotency key.
-        var body = Map.of("from", from, "to", List.of(email), "subject", subject, "text", text);
+        var body = Map.of("from", from, "to", List.of(email), "subject", message.subject(), "text", message.body(), "html", message.html());
         for (int attempt=1; attempt<=2; attempt++) {
             try {
                 client.post().uri("/emails")

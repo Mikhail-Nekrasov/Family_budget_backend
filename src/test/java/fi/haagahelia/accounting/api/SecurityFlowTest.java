@@ -109,9 +109,9 @@ class SecurityFlowTest {
     }
     @Autowired fi.haagahelia.accounting.repository.UserRepository users;
 
-    private String delivered(String email, UUID id){
+    private String delivered(String email, UUID id, String purpose){
         var code=ArgumentCaptor.forClass(String.class);
-        verify(mail).send(eq(email),code.capture(),eq(id));
+        verify(mail).sendProof(eq(email),code.capture(),eq(id),eq(purpose));
         return code.getValue();
     }
     private org.springframework.mock.web.MockHttpServletRequest request(String token){
@@ -125,9 +125,9 @@ class SecurityFlowTest {
         var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
         String current=tokens.issue(auth.getName()),other=tokens.issue(auth.getName());
         var first=proofs.start(auth.getName(),"email",password,target);
-        var second=proofs.verify(auth.getName(),"email",first,delivered(old,first));
+        var second=proofs.verify(auth.getName(),"email",first,delivered(old,first,"email"));
         assertNull(users.findByVerifiedEmail(target));
-        UUID proof=proofs.verify(auth.getName(),"newEmail",second,delivered(target,second));
+        UUID proof=proofs.verify(auth.getName(),"newEmail",second,delivered(target,second,"newEmail"));
         var input=new AccountSecurityController.Input("newEmail",null,null,second,null,proof,null,false);
         api.finish(auth,input,request(current));
         assertNull(users.findByVerifiedEmail(old));
@@ -142,9 +142,9 @@ class SecurityFlowTest {
         var current=tokens.issue(auth.getName());
         assertThrows(ResponseStatusException.class,()->proofs.start(auth.getName(),"password","wrong",null));
         assertThrows(ResponseStatusException.class, () -> proofs.start(auth.getName(),"password",password,null,"aaaaaaaa"));
-        verifyNoInteractions(mail);
+        verify(mail).welcome(email); verifyNoMoreInteractions(mail);
         var id=proofs.start(auth.getName(),"password",password,null,next);
-        var proof=proofs.verify(auth.getName(),"password",id,delivered(email,id));
+        var proof=proofs.verify(auth.getName(),"password",id,delivered(email,id,"password"));
         var input=new AccountSecurityController.Input("password",null,next,id,null,proof,next,false);
         api.finish(auth,input,request(current));
         assertThrows(ResponseStatusException.class,()->api.finish(auth,input,request(current)));
@@ -222,7 +222,7 @@ class SecurityFlowTest {
                 new org.springframework.web.context.request.ServletRequestAttributes(request));
             var user=registration.registerVerified("devLanguage","strong sample password","strong sample password",email);
             tokens.issue(user.getUsername(),"Phone",first,null);
-            verifyNoInteractions(mail);
+            verify(mail).welcome(email); verifyNoMoreInteractions(mail);
             request.removeHeader("X-App-Language");
             request.addHeader("X-App-Language","vi");
             var token=tokens.issue(user.getUsername(),"iPhone 13",second,null);

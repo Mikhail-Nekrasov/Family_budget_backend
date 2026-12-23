@@ -101,7 +101,7 @@ class AppleAuthTest {
         call(session,"challenge","{}");
         var id=call(session,"email",body).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         var code=org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(mail).send(eq(target),code.capture(),any());
+        verify(mail).sendProof(eq(target),code.capture(),any(),eq("newEmail"));
         verifyNoMoreInteractions(mail);
         assertEquals(old,users.findByAppleSubject("mail").getVerifiedEmail());
         String proof="{\"purpose\":\"newEmail\",\"id\":"+id;
@@ -113,7 +113,7 @@ class AppleAuthTest {
                 .andExpect(status().isOk());
         assertEquals(user.getId(),users.findByVerifiedEmail(target).getId());
         assertTrue(users.findByAppleSubject("mail").isAppleOnly());
-        verify(mail, never()).send(eq(old),any(),any());
+        verify(mail, never()).sendProof(eq(old),any(),any(),any());
         verify(mail).notifyChange(eq(old),argThat((SecurityMail.Message m) -> m.body().contains("se***@example.org") && !m.body().contains(target)));
         verify(mail).notifyChange(target,SecurityMail.Event.NEW_EMAIL);
     }
@@ -130,7 +130,7 @@ class AppleAuthTest {
                     """)).andExpect(status().isForbidden());
         call(session,"challenge","{}");
         call(session,"email","{\"email\":\"bothnew@example.org\"}").andExpect(status().isOk());
-        verify(mail).send(eq("bothnew@example.org"),any(),any());
+        verify(mail).sendProof(eq("bothnew@example.org"),any(),any(),eq("newEmail"));
     }
 
     @Autowired MobileRefreshTokenService tokens;
