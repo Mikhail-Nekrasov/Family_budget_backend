@@ -20,7 +20,9 @@ public class AccountErasure {
         user.setPreferredLanguage(null);
         db.update("delete from known_installation where account_id=?",id);
         String anonymous="Deleted-"+UUID.randomUUID();
-        db.update("insert into erased_device select token_hash from mobile_refresh_token where user_id=?",id);
+        db.update("insert into erased_device select digest from mobile_erasure_receipt where account_id=? " +
+                "union select token_hash from mobile_refresh_token where user_id=?", id, id);
+        db.update("delete from mobile_erasure_receipt where account_id=?", id);
         db.update("delete from mobile_refresh_token where user_id=?",id);
         if (user.getVerifiedEmail() != null) db.update("delete from email_registration_code where email=?",user.getVerifiedEmail());
         db.update("delete from group_invitation where invited_by_id=? or invited_user_id=?",id,id);

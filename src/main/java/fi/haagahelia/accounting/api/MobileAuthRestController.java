@@ -62,6 +62,14 @@ public class MobileAuthRestController {
                 .body(new TokenBody(token));
     }
 
+    public record Receipt(String digest) {}
+
+    @PostMapping("/erased")
+    public ResponseEntity<Boolean> erased(@RequestBody Receipt receipt) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(tokens.erasedReceipt(receipt.digest()));
+    }
+
     @PostMapping("/restore")
     public ResponseEntity<AuthResponse> restore(@RequestBody TokenBody body,
             HttpServletRequest request, HttpServletResponse response) {

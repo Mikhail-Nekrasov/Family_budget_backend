@@ -38,6 +38,10 @@ public class MobileRefreshTokenService {
     public Long appleLoginMs(String raw) {
         return tokens.findById(hash(raw)).orElseThrow(MobileRefreshTokenService::invalidToken).getAppleLoginMs();
     }
+    public boolean erasedReceipt(String digest) {
+        return digest != null && digest.matches("[0-9a-f]{64}")
+                && !db.queryForList("select digest from erased_device where digest=?",digest).isEmpty();
+    }
     public boolean erased(String raw){
         return validFormat(raw) && !db.queryForList("select digest from erased_device where digest=?",hash(raw)).isEmpty();
     }
@@ -104,6 +108,7 @@ public class MobileRefreshTokenService {
             stored.setInstallationHash(key);
         }
         tokens.save(stored);
+        db.update("insert into mobile_erasure_receipt(digest, account_id) values (?,?)", hash(token), user.getId());
         return token;
     }
 

@@ -87,6 +87,7 @@ public class SecurityProofs {
         User user=locked(name);
         if ("email".equals(purpose) && user.getAppleSubject()!=null)
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "APPLE_REQUIRED");
+        if ("email".equals(purpose)) codes.normalize(address);
         checkPassword(name, user, password);
         if ("password".equals(purpose)) {
             policy.validate(next);

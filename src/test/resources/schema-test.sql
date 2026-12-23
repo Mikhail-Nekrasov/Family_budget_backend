@@ -27,3 +27,9 @@ CREATE TABLE IF NOT EXISTS auth_proof (
 );
 CREATE TABLE IF NOT EXISTS erased_device (digest VARCHAR(64) PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_installation(account_id BIGINT NOT NULL, installation_hash VARCHAR(64) NOT NULL, seen_at TIMESTAMP WITH TIME ZONE NOT NULL, PRIMARY KEY(account_id,installation_hash));
+-- A receipt cannot authenticate a session. Retain it independently of token expiry and logout.
+CREATE TABLE IF NOT EXISTS mobile_erasure_receipt (
+    digest VARCHAR(64) PRIMARY KEY,
+    account_id BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mobile_receipts_by_account ON mobile_erasure_receipt(account_id);

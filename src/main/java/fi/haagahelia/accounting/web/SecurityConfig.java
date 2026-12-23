@@ -103,6 +103,7 @@ public class SecurityConfig {
             )
             // These endpoints authenticate with a mobile token or an Apple-signed payload.
             .csrf(csrf -> csrf.ignoringRequestMatchers(
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/erased"),
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/restore"),
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/mobile/revoke"),
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/apple/notifications"),
@@ -126,6 +127,7 @@ public class SecurityConfig {
                     "/api/auth/email/login",
                     "/api/auth/apple/notifications", "/api/auth/apple/challenge", "/api/auth/apple/sign-in", "/api/auth/apple/complete",
                     "/api/auth/recovery/**",
+                    "/api/auth/mobile/erased",
                     "/api/auth/mobile/restore",
                     "/api/auth/mobile/revoke",
                     AppStoreNotificationController.PATH
