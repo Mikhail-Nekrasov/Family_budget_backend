@@ -25,6 +25,7 @@ public class AccountErasure {
         db.update("delete from mobile_erasure_receipt where account_id=?", id);
         db.update("delete from mobile_refresh_token where user_id=?",id);
         if (user.getVerifiedEmail() != null) db.update("delete from email_registration_code where email=?",user.getVerifiedEmail());
+        db.update("delete from group_invite_link where owner_id=? or applicant=?",id,id);
         db.update("delete from group_invitation where invited_by_id=? or invited_user_id=?",id,id);
         db.update("""
             update budget_group set ownership_offer_id=null,ownership_recipient_id=null,

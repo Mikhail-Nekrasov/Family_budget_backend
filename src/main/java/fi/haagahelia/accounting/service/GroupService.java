@@ -32,6 +32,8 @@ import fi.haagahelia.accounting.repository.TransferRepository;
 @Service
 public class GroupService {
     private final GroupSubscriptionPolicy subscription;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate inviteDb;
 
     private final GroupAuditEventRepository financialJournal;
     private final PersonalShareService personalShares;
@@ -434,6 +436,7 @@ public class GroupService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group member not found"));
         subscription.requireSubscription(successorId);
         successor.setRole(GroupMemberRole.MEMBER);
+        inviteDb.update("delete from group_invite_link where group_id=?", groupId);
         group.acceptOwnership(successor.getUser());
         groupRepository.flush();
         removeMembership(group, actor);

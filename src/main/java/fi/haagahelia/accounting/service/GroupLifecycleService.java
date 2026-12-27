@@ -103,6 +103,7 @@ public class GroupLifecycleService {
         }
         member(groupId, offer.ownerId()).setRole(GroupMemberRole.MEMBER);
         member(groupId, offer.recipientId()).setRole(GroupMemberRole.MEMBER);
+        jdbc.update("delete from group_invite_link where group_id=?",groupId);
         group.acceptOwnership(actor);
         return subscription.response(group);
     }
@@ -122,6 +123,7 @@ public class GroupLifecycleService {
         BudgetGroup group = group(groupId, actor, true);
         requireOwner(group, actor);
         if (archived && group.getArchivedAt() == null) {
+        jdbc.update("delete from group_invite_link where group_id=?",groupId);
             group.archive(Instant.now().truncatedTo(ChronoUnit.MICROS));
             jdbc.update("""
                 UPDATE personal_share SET active = FALSE, version = version + 1

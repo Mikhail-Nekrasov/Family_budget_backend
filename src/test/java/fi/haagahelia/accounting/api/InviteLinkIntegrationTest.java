@@ -1,0 +1,62 @@
+package fi.haagahelia.accounting.api;
+
+import static org.junit.jupiter.api.Assertions.*;
+import fi.haagahelia.accounting.model.*;
+import fi.haagahelia.accounting.service.InviteLinks;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.server.ResponseStatusException;
+
+class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
+    @Autowired InviteLinks links;
+
+    private long create() {
+        BudgetGroup group = groupRepository.saveAndFlush(new BudgetGroup("Link group", owner));
+        membershipRepository.saveAndFlush(new GroupMembership(group, owner));
+        return group.getId();
+    }
+
+    @Test void ownerApprovalIsRequired() {
+        long id = create();
+        User guest = createUser("link_guest");
+        String token = links.create(id,owner).url().split("#")[1];
+        assertFalse(links.open(token,guest,false).member());
+        assertNull(links.list(id,owner).get(0).applicant());
+        links.open(token,guest,true);
+        assertFalse(membershipRepository.existsByGroup_IdAndUser(id,guest));
+        var request = links.list(id,owner).get(0);
+        assertEquals(guest.getId(), request.applicant());
+        links.decide(id,request.id(),owner,true,guest.getId());
+        membershipRepository.flush();
+        assertTrue(membershipRepository.existsByGroup_IdAndUser(id,guest));
+        assertTrue(links.list(id,owner).isEmpty());
+    }
+
+    @Test void consumedLinkCannotBeReused() {
+        long id = create();
+        var first = createUser("first_link_guest");
+        var second = createUser("second_link_guest");
+        String token = links.create(id,owner).url().split("#")[1];
+        links.open(token,first,true);
+        assertThrows(ResponseStatusException.class, () -> links.open(token,second,true));
+    }
+
+    @Test void onlyOwnerMayCreate() {
+        long id = create();
+        var guest = createUser("link_not_owner");
+        assertThrows(ResponseStatusException.class, () -> links.create(id,guest));
+    }
+
+    @Test void revokedLinkCannotBeOpened() {
+        long id = create();
+        String token = links.create(id,owner).url().split("#")[1];
+        links.decide(id,links.list(id,owner).get(0).id(),owner,false,null);
+        assertThrows(ResponseStatusException.class, () -> links.open(token,owner,false));
+    }
+
+    @Test void maximumTenOutstanding() {
+        long id = create();
+        for (int i=0;i<10;i++) links.create(id,owner);
+        assertThrows(ResponseStatusException.class, () -> links.create(id,owner));
+    }
+}
