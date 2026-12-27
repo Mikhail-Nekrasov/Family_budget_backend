@@ -10,6 +10,8 @@ public record GroupInvitationResponse(
     String invitedByUsername,
     LocalDateTime createdAt,
     String groupDescription,
-    long memberCount
+    long memberCount,
+    String iconKey,
+    String iconColor
 ) {
 }

@@ -110,6 +110,29 @@ class GroupInvitationApiIntegrationTest
     }
 
     @Test
+    void pendingInvitationUsesCurrentGroupAppearanceInBothLists() throws Exception {
+        var group = createIncomingInvitation().getGroup();
+        group.setAppearance("Trip", "groups", "#336699");
+        groupRepository.saveAndFlush(group);
+        assertInvitationAppearance("groups", "#336699");
+
+        group.setAppearance("Trip", "cash", "#128855");
+        groupRepository.saveAndFlush(group);
+        assertInvitationAppearance("cash", "#128855");
+    }
+
+    private void assertInvitationAppearance(String key, String color) throws Exception {
+        mockMvc.perform(get("/api/group-invitations").with(user(owner.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].iconKey").value(key))
+            .andExpect(jsonPath("$[0].iconColor").value(color));
+        mockMvc.perform(get("/api/groups/invite-links/inbox").with(user(owner.getUsername())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.invitations[0].iconKey").value(key))
+            .andExpect(jsonPath("$.invitations[0].iconColor").value(color));
+    }
+
+    @Test
     void returnsOnlyInvitationsAddressedToCurrentUser() throws Exception {
         User other = new User();
         other.setUsername("incoming_invitation_other");
