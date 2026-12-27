@@ -3,6 +3,7 @@ package fi.haagahelia.accounting.service;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -32,8 +33,7 @@ import fi.haagahelia.accounting.repository.TransferRepository;
 @Service
 public class GroupService {
     private final GroupSubscriptionPolicy subscription;
-    @org.springframework.beans.factory.annotation.Autowired
-    private org.springframework.jdbc.core.JdbcTemplate inviteDb;
+    private final JdbcTemplate inviteDb;
 
     private final GroupAuditEventRepository financialJournal;
     private final PersonalShareService personalShares;
@@ -56,7 +56,9 @@ public class GroupService {
                         GroupCategoryTemplateService categoryTemplates,
                         GroupAccountOperationPermissionRepository operationPermissions,
                         GroupAuditEventRepository financialJournal, AccountRepository ownedAccounts,
-                        EntryRepository groupEntries, TransferRepository groupTransfers, PersonalShareService personalShares, GroupSubscriptionPolicy subscription) {
+                        EntryRepository groupEntries, TransferRepository groupTransfers, PersonalShareService personalShares,
+                        GroupSubscriptionPolicy subscription, JdbcTemplate inviteDb) {
+        this.inviteDb = inviteDb;
         this.subscription = subscription;
         this.groupRepository = groupRepository;
         this.membershipRepository = membershipRepository;

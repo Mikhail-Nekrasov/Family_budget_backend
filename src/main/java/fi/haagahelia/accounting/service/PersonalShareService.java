@@ -325,7 +325,7 @@ public class PersonalShareService {
         Set<UUID> editable=new HashSet<>();
         if (owner && !share.active() && !pageRows.isEmpty()) {
             editable.addAll(jdbc.queryForList("SELECT d.sync_id FROM group_disclosed_operation d JOIN personal_share s ON s.id=d.share_id WHERE s.id=? AND d.sync_id=ANY(?) AND "+RETIRED,
-                UUID.class,shareId,pageRows.stream().map(Stored::syncId).toArray(UUID[]::new)));
+                UUID.class,shareId,pageRows.stream().map(row -> row.syncId()).toArray(UUID[]::new)));
         }
         Long[] authors=pageRows.stream().map(r->r.data().path("createdByUserId").asLong(-1))
             .filter(id->id>0).distinct().toArray(Long[]::new);

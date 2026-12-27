@@ -26,6 +26,13 @@ class SecurityFlowTest {
     @Autowired AuthLimits limits;
     @MockitoBean RegistrationEmailSender mail;
 
+    @Test void missingVerificationPurposeIsRejected() {
+        var rejected = assertThrows(ResponseStatusException.class,
+                () -> proofs.verify("test", null, UUID.randomUUID(), "123456"));
+        assertEquals(400, rejected.getStatusCode().value());
+        assertEquals("INVALID_CODE", rejected.getReason());
+    }
+
     @Test void recoveryAcceptsMobilePayloadWithoutArchive() throws Exception {
         String email = "mobile-recovery@example.org";
         registration.registerVerified("mobileRecovery","strong sample password","strong sample password",email);
@@ -125,7 +132,12 @@ class SecurityFlowTest {
         var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
         String current=tokens.issue(auth.getName()),other=tokens.issue(auth.getName());
         var first=proofs.start(auth.getName(),"email",password,target);
-        var second=proofs.verify(auth.getName(),"email",first,delivered(old,first,"email"));
+        String code = delivered(old,first,"email");
+        var rejected = assertThrows(ResponseStatusException.class,
+                () -> proofs.verify(null, "email", first, code));
+        assertEquals(400, rejected.getStatusCode().value());
+        assertEquals("INVALID_CODE", rejected.getReason());
+        var second=proofs.verify(auth.getName(),"email",first,code);
         assertNull(users.findByVerifiedEmail(target));
         UUID proof=proofs.verify(auth.getName(),"newEmail",second,delivered(target,second,"newEmail"));
         var input=new AccountSecurityController.Input("newEmail",null,null,second,null,proof,null,false);

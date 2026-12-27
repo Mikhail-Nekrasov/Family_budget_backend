@@ -36,4 +36,4 @@ build/
 *.dump
 
 # Application and performance test logs
-*.log
+*.log.DS_Store

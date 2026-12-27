@@ -145,11 +145,18 @@ public class SecurityProofs {
     }
     @Transactional
     public UUID verify(String name,String purpose,UUID id,String code) {
-        if(name!=null && !Set.of("password","email","newEmail","delete").contains(purpose))throw invalid();
-        var user=name==null?null:locked(name);
-        Proof p=read(id,purpose,false);
-        if(user!=null && (user.getId()!=p.userId() || user.getSecurityVersion()!=p.version()))throw invalid();
-        if("email".equals(purpose) && user.getAppleSubject()!=null)throw invalid();
+        if (purpose == null || id == null) throw invalid();
+        if (name == null) {
+            if (!"reset".equals(purpose)) throw invalid();
+        } else if (!Set.of("password","email","newEmail","delete").contains(purpose)) {
+            throw invalid();
+        }
+        User user = name == null ? null : locked(name);
+        Proof p = read(id, purpose, false);
+        if (user != null && (user.getId() != p.userId() || user.getSecurityVersion() != p.version()))
+            throw invalid();
+        if ("email".equals(purpose) && (user == null || user.getAppleSubject() != null))
+            throw invalid();
         if(p.attempts()>=5)throw invalid();
         if(code==null||!code.matches("[0-9]{6}")||!MessageDigest.isEqual(
                 HexFormat.of().parseHex(p.digest()),codes.hash(id,code))){
