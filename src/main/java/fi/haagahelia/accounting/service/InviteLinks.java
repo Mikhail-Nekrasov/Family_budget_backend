@@ -25,9 +25,11 @@ public class InviteLinks {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long WEEK = 604800000L;
 
-    public record Link(long id, long expires, String username, Long applicant) {}
+    public record Link(long id, long expires, String username, Long applicant, String groupName,
+                       String invitedBy, String iconKey, String iconColor) {}
     public record Created(String url, long expires) {}
-    public record Preview(long groupId, String name, boolean member) {}
+    public record Preview(long groupId, String name, boolean member, String invitedBy,
+                          String iconKey, String iconColor, long expires) {}
 
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation unavailable");
@@ -52,13 +54,14 @@ public class InviteLinks {
     }
 
     public List<Link> list(long id, User actor) {
-        owned(id, actor);
+        BudgetGroup group = owned(id, actor);
         return db.query("""
             select l.id, l.expires_ms, u.username, l.applicant from group_invite_link l
             left join users u on u.id=l.applicant
             where l.group_id=? and l.owner_id=? and l.expires_ms>?
             order by l.applicant is null, l.id desc
-            """, (rs,n) -> new Link(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getObject(4,Long.class)),
+            """, (rs,n) -> new Link(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getObject(4,Long.class),
+                group.getName(), actor.getUsername(), group.getIconKey(), group.getIconColor()),
             id,actor.getId(),System.currentTimeMillis());
     }
 
@@ -83,9 +86,10 @@ public class InviteLinks {
         BudgetGroup group = groups.findByIdForUpdate(id).orElseThrow(InviteLinks::invalid);
         policy.requireWritable(group);
         long now = System.currentTimeMillis();
-        if (db.queryForObject("""
-            select count(*) from group_invite_link where digest=? and group_id=? and owner_id=? and expires_ms>?
-            """,Integer.class,hash,id,group.getOwner().getId(),now)!=1) throw invalid();
+        long expires = db.queryForList("""
+            select expires_ms from group_invite_link where digest=? and group_id=? and owner_id=? and expires_ms>?
+            """,Long.class,hash,id,group.getOwner().getId(),now)
+            .stream().findFirst().orElseThrow(InviteLinks::invalid);
         boolean member = members.existsByGroup_IdAndUser(id,actor);
         if (submit && !member) {
             db.update("delete from group_invite_link where group_id=? and expires_ms<=?",id,now);
@@ -96,7 +100,8 @@ public class InviteLinks {
             if (db.update("update group_invite_link set applicant=?,digest=null where digest=? and expires_ms>?",
                     actor.getId(),hash,System.currentTimeMillis())!=1) throw invalid();
         }
-        return new Preview(id,group.getName(),member);
+        return new Preview(id, group.getName(), member, group.getOwner().getUsername(),
+            group.getIconKey(), group.getIconColor(), expires);
     }
 
     public void decide(long id, long link, User actor, boolean approve, Long applicant) {

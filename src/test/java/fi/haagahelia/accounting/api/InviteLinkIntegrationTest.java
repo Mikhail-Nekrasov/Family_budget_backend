@@ -20,7 +20,13 @@ class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
         long id = create();
         User guest = createUser("link_guest");
         String token = links.create(id,owner).url().split("#")[1];
-        assertFalse(links.open(token,guest,false).member());
+        var preview = links.open(token,guest,false);
+        assertFalse(preview.member());
+        assertEquals(owner.getUsername(), preview.invitedBy());
+        var link = links.list(id,owner).get(0);
+        assertEquals("Link group", link.groupName());
+        assertEquals(link.expires(), preview.expires());
+        assertEquals(link.iconKey(), preview.iconKey());
         assertNull(links.list(id,owner).get(0).applicant());
         links.open(token,guest,true);
         assertFalse(membershipRepository.existsByGroup_IdAndUser(id,guest));
