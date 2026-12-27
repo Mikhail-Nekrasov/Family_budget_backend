@@ -143,6 +143,26 @@ public class GroupService {
         return new GroupDetails(normalizedName, description, iconKey, iconColor);
     }
 
+    public record DirectoryItem(GroupResponse group, List<GroupMemberResponse> members) {}
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<DirectoryItem> directory(User actor) {
+        var groups = groupRepository.findGroupsByMember(actor);
+        if (groups.isEmpty()) return List.of();
+        var owners = groups.stream().map(g -> g.getOwner().getId()).collect(java.util.stream.Collectors.toSet());
+        var active = subscription.activeOwners(owners);
+        var ids = groups.stream().map(g -> g.getId()).toList();
+        var rows = membershipRepository.directoryMembers(ids).stream()
+            .collect(java.util.stream.Collectors.groupingBy(m -> m.getGroupId()));
+        return groups.stream().map(group -> {
+            Long owner = group.getOwner().getId();
+            var members = rows.getOrDefault(group.getId(), List.of()).stream()
+                .map(m -> new GroupMemberResponse(m.getUserId(), m.getUsername(), owner.equals(m.getUserId()),
+                    m.getMemberRole(), m.getJoinedAt().toInstant(java.time.ZoneOffset.UTC))).toList();
+            return new DirectoryItem(subscription.response(group, active.contains(owner)), members);
+        }).toList();
+    }
+
     @Transactional(readOnly = true)
     public List<GroupResponse> getGroups(User currentUser) {
         return groupRepository.findGroupsByMember(currentUser)

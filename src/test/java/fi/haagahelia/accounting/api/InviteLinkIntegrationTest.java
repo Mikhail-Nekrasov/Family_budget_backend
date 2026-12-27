@@ -9,6 +9,26 @@ import org.springframework.web.server.ResponseStatusException;
 
 class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
     @Autowired InviteLinks links;
+    @Autowired fi.haagahelia.accounting.service.GroupService directoryService;
+
+    @Test void onlyOwnerSeesRequestsAndDirectoryIncludesOnlyMemberships() {
+        long id = create();
+        User guest = createUser("inbox_guest");
+        String token = links.create(id, owner).url().split("#")[1];
+        assertTrue(directoryService.directory(guest).isEmpty());
+        assertNull(links.inbox(owner).links().get(0).link().applicant());
+        links.open(token, guest, true);
+        assertTrue(links.inbox(guest).links().isEmpty());
+        var row = links.inbox(owner).links().get(0);
+        assertEquals(id, row.groupId());
+        assertEquals(guest.getId(), row.link().applicant());
+        links.decide(id, row.link().id(), owner, true, guest.getId());
+        assertTrue(links.inbox(owner).links().isEmpty());
+        membershipRepository.flush();
+        var item = directoryService.directory(guest).get(0);
+        assertEquals(directoryService.getGroup(id, guest), item.group());
+        assertEquals(directoryService.getMembers(id, guest), item.members());
+    }
 
     private long create() {
         BudgetGroup group = groupRepository.saveAndFlush(new BudgetGroup("Link group", owner));

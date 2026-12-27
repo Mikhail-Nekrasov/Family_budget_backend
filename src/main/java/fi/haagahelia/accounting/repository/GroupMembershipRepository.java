@@ -12,6 +12,22 @@ import fi.haagahelia.accounting.model.User;
 
 public interface GroupMembershipRepository extends JpaRepository<GroupMembership, Long> {
 
+    interface DirectoryMember {
+        Long getGroupId();
+        Long getUserId();
+        String getUsername();
+        fi.haagahelia.accounting.model.GroupMemberRole getMemberRole();
+        java.time.LocalDateTime getJoinedAt();
+    }
+
+    @Query("""
+        SELECT m.group.id AS groupId, m.user.id AS userId, m.user.username AS username,
+               m.role AS memberRole, m.joinedAt AS joinedAt
+        FROM GroupMembership m
+        WHERE m.group.id IN :ids ORDER BY m.group.id, m.joinedAt, m.id
+        """)
+    List<DirectoryMember> directoryMembers(@Param("ids") List<Long> ids);
+
     long countByGroup_Id(Long groupId);
 
     @Query("""

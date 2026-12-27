@@ -1,5 +1,6 @@
 package fi.haagahelia.accounting.service;
 
+import fi.haagahelia.accounting.api.dto.GroupInvitationResponse;
 import fi.haagahelia.accounting.model.*;
 import fi.haagahelia.accounting.repository.*;
 import java.security.*;
@@ -27,6 +28,41 @@ public class InviteLinks {
 
     public record Link(long id, long expires, String username, Long applicant, String groupName,
                        String invitedBy, String iconKey, String iconColor) {}
+    public record Inbox(List<GroupInvitationResponse> invitations, List<OwnedLink> links) {}
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Inbox inbox(User actor) {
+        var received = db.query("""
+            SELECT i.id, g.id, g.name, u.username, i.created_at, g.description, count(m.id)
+            FROM group_invitation i
+            JOIN budget_group g ON g.id=i.group_id
+            JOIN users u ON u.id=i.invited_by_id
+            LEFT JOIN group_membership m ON m.group_id=g.id
+            WHERE i.invited_user_id=?
+            GROUP BY i.id, g.id, g.name, u.username, i.created_at, g.description
+            ORDER BY i.created_at DESC, i.id DESC
+            """, (rs,n) -> new GroupInvitationResponse(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                actor.getUsername(), rs.getString(4), rs.getObject(5, java.time.LocalDateTime.class),
+                rs.getString(6), rs.getLong(7)), actor.getId());
+        return new Inbox(received, ownedLinks(actor));
+    }
+
+    public record OwnedLink(long groupId, Link link) {}
+
+    @Transactional(readOnly = true)
+    public List<OwnedLink> ownedLinks(User actor) {
+        return db.query("""
+            SELECT l.group_id, l.id, l.expires_ms, u.username, l.applicant, g.name, g.icon_key, g.icon_color
+            FROM group_invite_link l
+            JOIN budget_group g ON g.id=l.group_id AND g.owner_id=l.owner_id
+            LEFT JOIN users u ON u.id=l.applicant
+            WHERE l.owner_id=? AND g.archived_at IS NULL AND l.expires_ms>?
+            ORDER BY l.id DESC
+            """, (rs,n) -> new OwnedLink(rs.getLong(1), new Link(rs.getLong(2), rs.getLong(3),
+                rs.getString(4), rs.getObject(5, Long.class), rs.getString(6), actor.getUsername(),
+                rs.getString(7), rs.getString(8))), actor.getId(), System.currentTimeMillis());
+    }
+
     public record Created(String url, long expires) {}
     public record Preview(long groupId, String name, boolean member, String invitedBy,
                           String iconKey, String iconColor, long expires) {}

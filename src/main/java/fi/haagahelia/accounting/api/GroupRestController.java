@@ -84,6 +84,11 @@ public class GroupRestController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @GetMapping("/directory")
+    public ResponseEntity<List<GroupService.DirectoryItem>> directory(Authentication auth) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.directory(getCurrentUser(auth)));
+    }
+
     @GetMapping
     public List<GroupResponse> getGroups(Authentication auth) {
         User currentUser = getCurrentUser(auth);

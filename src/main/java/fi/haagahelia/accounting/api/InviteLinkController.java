@@ -16,6 +16,13 @@ public class InviteLinkController {
     private final UserRepository users;
     private final InviteLinks links;
 
+    @GetMapping("/invite-links/inbox")
+    public ResponseEntity<InviteLinks.Inbox> inbox(Authentication auth) {
+        var user = actor(auth);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(links.inbox(user));
+    }
+
     private User actor(Authentication auth) {
         User user = users.findByUsername(auth.getName());
         if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);

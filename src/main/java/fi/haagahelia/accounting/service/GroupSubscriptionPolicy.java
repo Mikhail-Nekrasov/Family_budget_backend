@@ -58,10 +58,26 @@ public class GroupSubscriptionPolicy {
         requireSubscription(group.getOwner().getId());
     }
 
+    java.util.Set<Long> activeOwners(java.util.Set<Long> ids) {
+        if (!enforced || ids.isEmpty()) return ids;
+        var query = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        return new java.util.HashSet<>(query.queryForList("""
+            SELECT user_id FROM group_subscription_entitlement
+            WHERE user_id IN (:ids) AND valid_until > statement_timestamp()
+            UNION
+            SELECT user_id FROM app_store_subscription_link
+            WHERE user_id IN (:ids) AND environment = :environment AND valid_until > statement_timestamp()
+            """, java.util.Map.of("ids", ids, "environment", appleEnvironment), Long.class));
+    }
+
     GroupResponse response(BudgetGroup group) {
+        return response(group, group.getArchivedAt() == null && hasSubscription(group.getOwner().getId()));
+    }
+
+    GroupResponse response(BudgetGroup group, boolean subscribed) {
         GroupResponse.Mode mode = GroupResponse.Mode.ARCHIVED;
         if (group.getArchivedAt() == null) {
-            mode = hasSubscription(group.getOwner().getId()) ? GroupResponse.Mode.ACTIVE : GroupResponse.Mode.READ_ONLY;
+            mode = subscribed ? GroupResponse.Mode.ACTIVE : GroupResponse.Mode.READ_ONLY;
         }
         return new GroupResponse(group.getId(), group.getName(), group.getOwner().getId(),
             group.getCreatedAt().toInstant(java.time.ZoneOffset.UTC), group.getArchivedAt(), mode,
