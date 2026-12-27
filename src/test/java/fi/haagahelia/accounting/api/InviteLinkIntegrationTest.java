@@ -9,6 +9,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
     @Autowired InviteLinks links;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
     @Autowired fi.haagahelia.accounting.service.GroupService directoryService;
 
     @Test void onlyOwnerSeesRequestsAndDirectoryIncludesOnlyMemberships() {
@@ -25,6 +27,8 @@ class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
         links.decide(id, row.link().id(), owner, true, guest.getId());
         assertTrue(links.inbox(owner).links().isEmpty());
         membershipRepository.flush();
+        // Compare both reads at database precision, without cached nanosecond timestamps.
+        entityManager.clear();
         var item = directoryService.directory(guest).get(0);
         assertEquals(directoryService.getGroup(id, guest), item.group());
         assertEquals(directoryService.getMembers(id, guest), item.members());
