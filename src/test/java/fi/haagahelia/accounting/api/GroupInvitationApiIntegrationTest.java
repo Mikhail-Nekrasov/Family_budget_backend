@@ -112,7 +112,7 @@ class GroupInvitationApiIntegrationTest
     @Test
     void pendingInvitationUsesCurrentGroupAppearanceInBothLists() throws Exception {
         var incoming = createIncomingInvitation();
-        int index = Math.floorMod(incoming.getInvitedBy().getId(), 27);
+        int index = Math.floorMod(incoming.getInvitedBy().getId(), 18);
         var group = incoming.getGroup();
         group.setAppearance("Trip", "groups", "#336699");
         groupRepository.saveAndFlush(group);

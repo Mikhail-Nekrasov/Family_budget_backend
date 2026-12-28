@@ -17,6 +17,6 @@ public record GroupInvitationResponse(
 ) {
     // Keep in sync with the stable palette order in the mobile client.
     public static int avatarIndex(long userId) {
-        return Math.floorMod(userId, 27);
+        return Math.floorMod(userId, 18);
     }
 }
