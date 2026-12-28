@@ -12,6 +12,11 @@ public record GroupInvitationResponse(
     String groupDescription,
     long memberCount,
     String iconKey,
-    String iconColor
+    String iconColor,
+    int invitedByAvatarIndex
 ) {
+    // Keep in sync with the stable palette order in the mobile client.
+    public static int avatarIndex(long userId) {
+        return Math.floorMod(userId, 27);
+    }
 }

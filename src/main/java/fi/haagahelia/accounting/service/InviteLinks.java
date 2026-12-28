@@ -34,17 +34,18 @@ public class InviteLinks {
     public Inbox inbox(User actor) {
         var received = db.query("""
             SELECT i.id, g.id, g.name, u.username, i.created_at, g.description, count(m.id),
-                   g.icon_key, g.icon_color
+                   g.icon_key, g.icon_color, u.id
             FROM group_invitation i
             JOIN budget_group g ON g.id=i.group_id
             JOIN users u ON u.id=i.invited_by_id
             LEFT JOIN group_membership m ON m.group_id=g.id
             WHERE i.invited_user_id=?
-            GROUP BY i.id, g.id, g.name, u.username, i.created_at, g.description, g.icon_key, g.icon_color
+            GROUP BY i.id, g.id, g.name, u.username, i.created_at, g.description, g.icon_key, g.icon_color, u.id
             ORDER BY i.created_at DESC, i.id DESC
             """, (rs,n) -> new GroupInvitationResponse(rs.getLong(1), rs.getLong(2), rs.getString(3),
                 actor.getUsername(), rs.getString(4), rs.getObject(5, java.time.LocalDateTime.class),
-                rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9)), actor.getId());
+                rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9),
+                GroupInvitationResponse.avatarIndex(rs.getLong(10))), actor.getId());
         return new Inbox(received, ownedLinks(actor));
     }
 
@@ -66,7 +67,7 @@ public class InviteLinks {
 
     public record Created(String url, long expires) {}
     public record Preview(long groupId, String name, boolean member, String invitedBy,
-                          String iconKey, String iconColor, long expires) {}
+                          String iconKey, String iconColor, long expires, int invitedByAvatarIndex) {}
 
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation unavailable");
@@ -138,7 +139,8 @@ public class InviteLinks {
                     actor.getId(),hash,System.currentTimeMillis())!=1) throw invalid();
         }
         return new Preview(id, group.getName(), member, group.getOwner().getUsername(),
-            group.getIconKey(), group.getIconColor(), expires);
+            group.getIconKey(), group.getIconColor(), expires,
+            GroupInvitationResponse.avatarIndex(group.getOwner().getId()));
     }
 
     public void decide(long id, long link, User actor, boolean approve, Long applicant) {

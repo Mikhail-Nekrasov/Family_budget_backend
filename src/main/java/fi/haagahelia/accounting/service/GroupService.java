@@ -355,7 +355,8 @@ public class GroupService {
         return new GroupInvitationResponse(invitation.getId(), group.getId(), group.getName(),
             invitation.getInvitedUser().getUsername(), invitation.getInvitedBy().getUsername(),
             invitation.getCreatedAt(), group.getDescription(), membershipRepository.countByGroup_Id(group.getId()),
-            group.getIconKey(), group.getIconColor());
+            group.getIconKey(), group.getIconColor(),
+            GroupInvitationResponse.avatarIndex(invitation.getInvitedBy().getId()));
     }
 
     private GroupInvitation requireInvitationRecipient(
