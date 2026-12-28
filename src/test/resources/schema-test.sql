@@ -44,3 +44,10 @@ CREATE TABLE IF NOT EXISTS group_invite_link (
     UNIQUE (group_id, applicant)
 );
 CREATE INDEX IF NOT EXISTS invite_link_expiry ON group_invite_link(expires_ms);
+
+CREATE TABLE IF NOT EXISTS user_avatars (
+    user_id BIGINT PRIMARY KEY,
+    image VARBINARY(75000) NOT NULL,
+    version UUID NOT NULL UNIQUE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

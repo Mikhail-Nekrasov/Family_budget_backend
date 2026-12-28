@@ -16,6 +16,8 @@ public class AccountErasure {
     @Transactional
     public void erase(User user) {
         long id=user.getId();
+        db.queryForObject("select id from users where id=? for update",Long.class,id);
+        db.update("delete from user_avatars where user_id=?", id);
         mail.notifyChange(user.getVerifiedEmail(),SecurityMail.Event.DELETE);
         user.setPreferredLanguage(null);
         db.update("delete from known_installation where account_id=?",id);

@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 @lombok.RequiredArgsConstructor
 public class InviteLinks {
     private final JdbcTemplate db;
+    private final UserAvatars avatars;
     private final BudgetGroupRepository groups;
     private final GroupMembershipRepository members;
     private final GroupInvitationRepository invitations;
@@ -67,7 +68,7 @@ public class InviteLinks {
 
     public record Created(String url, long expires) {}
     public record Preview(long groupId, String name, boolean member, String invitedBy,
-                          String iconKey, String iconColor, long expires, int invitedByAvatarIndex) {}
+                          String iconKey, String iconColor, long expires, int invitedByAvatarIndex, String invitedByPhoto) {}
 
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation unavailable");
@@ -140,7 +141,7 @@ public class InviteLinks {
         }
         return new Preview(id, group.getName(), member, group.getOwner().getUsername(),
             group.getIconKey(), group.getIconColor(), expires,
-            GroupInvitationResponse.avatarIndex(group.getOwner().getId()));
+            GroupInvitationResponse.avatarIndex(group.getOwner().getId()), avatars.preview(group.getOwner().getId()));
     }
 
     public void decide(long id, long link, User actor, boolean approve, Long applicant) {
