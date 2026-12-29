@@ -96,4 +96,53 @@ class PostgresGroupRoleConcurrencyTest {
             throw new IllegalStateException(exception);
         }
     }
+
+    @Autowired private fi.haagahelia.accounting.service.InviteLinks links;
+
+    @Test
+    void twoApplicantsCanConsumeOneLinkOnlyOnce() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        User owner = createUser("owner_" + suffix);
+        User a = createUser("first_" + suffix);
+        User b = createUser("second_" + suffix);
+        Long id = groups.createGroup("One invitation", owner).id();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            String token = links.create(id, owner).url().split("#")[1];
+            CountDownLatch ready = new CountDownLatch(2);
+            var results = new java.util.ArrayList<Future<Long>>();
+            for (User applicant : java.util.List.of(a, b)) {
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    await(ready);
+                    try {
+                        links.open(token, applicant, true);
+                        return applicant.getId();
+                    } catch (ResponseStatusException rejected) {
+                        assertEquals(HttpStatus.NOT_FOUND, rejected.getStatusCode());
+                        return null;
+                    }
+                }));
+            }
+            var accepted = new java.util.ArrayList<Long>();
+            for (var result : results) {
+                Long winner = result.get(15, TimeUnit.SECONDS);
+                if (winner != null) accepted.add(winner);
+            }
+            var pending = links.list(id, owner);
+            assertEquals(1, pending.size());
+            assertEquals(java.util.List.of(pending.get(0).applicant()), accepted);
+            assertTrue(memberships.findByGroup_IdAndUser(id, a).isEmpty());
+            assertTrue(memberships.findByGroup_IdAndUser(id, b).isEmpty());
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS));
+            groups.deleteGroup(id, owner);
+            transactions.executeWithoutResult(status -> {
+                users.deleteById(a.getId());
+                users.deleteById(b.getId());
+                users.deleteById(owner.getId());
+            });
+        }
+    }
 }

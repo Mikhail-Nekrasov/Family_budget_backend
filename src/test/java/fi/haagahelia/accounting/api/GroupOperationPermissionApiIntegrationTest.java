@@ -285,4 +285,20 @@ class GroupOperationPermissionApiIntegrationTest extends AbstractGroupApiIntegra
         assertEquals(0, entryRepository.count());
         assertEquals(0, BigDecimal.TEN.compareTo(personal.getAmount()));
     }
+
+    @Test
+    void delayedTransferChecksCurrentGrantsAndMembershipForBothLegs() {
+        grant(personal, member, true, false);
+        Runnable delayed = () -> permissions.requireTransferCreate(
+            group.getId(), communal.getAccount_id(), personal.getAccount_id(), member);
+        delayed.run();
+        grant(personal, member, false, false);
+        denied(delayed);
+        grant(personal, member, true, false);
+        delayed.run();
+        groups.leaveGroup(group.getId(), member);
+        denied(delayed);
+        assertEquals(0, personal.getAmount().compareTo(BigDecimal.TEN));
+        assertEquals(0, communal.getAmount().compareTo(BigDecimal.TEN));
+    }
 }

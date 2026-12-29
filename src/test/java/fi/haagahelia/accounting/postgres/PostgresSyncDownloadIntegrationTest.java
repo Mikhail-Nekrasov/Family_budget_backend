@@ -530,4 +530,48 @@ class PostgresSyncDownloadIntegrationTest {
         }
         assertTrue(accounts.findOwnedBySyncId(id, owner).isPresent());
     }
+
+    @Test
+    void threeDevicesReachSameSnapshotAfterDifferentCursorHistories() {
+        UUID first = downloads.start(null, owner).downloadId();
+        UUID entry = insertEntry();
+        UUID second = downloads.start(null, owner).downloadId();
+        jdbc.update("UPDATE account SET name = 'Renamed', version = version + 1 WHERE account_id = ?", account.getAccount_id());
+        jdbc.update("UPDATE entry SET title = 'Final', version = version + 1 WHERE sync_id = ?", entry);
+        UUID third = downloads.start(null, owner).downloadId();
+        var expected = all(third);
+        for (UUID cursor : List.of(first, second, third)) {
+            var local = new java.util.HashMap<UUID, Object>();
+            for (var row : all(cursor)) local.put(row.syncId(), row.data());
+            var delta = downloads.start(cursor, owner);
+            assertEquals("DELTA", delta.mode());
+            var updates = all(delta.downloadId());
+            if (cursor.equals(third)) assertTrue(updates.isEmpty());
+            for (var row : updates) local.put(row.syncId(), row.data());
+            assertEquals(expected.size(), local.size());
+            for (var row : expected) assertEquals(row.data(), local.get(row.syncId()));
+            assertTrue(all(downloads.start(delta.downloadId(), owner).downloadId()).isEmpty());
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "BUDGET_LOAD", matches = "1")
+    void bulkHistoryMatchesSecondFullDownloadAfterRepeatedPage() {
+        jdbc.update("""
+            INSERT INTO entry(title, type, amount, date_time, description, category_id, account_id, user_id)
+            SELECT 'Batch ' || n, 'EXPENSE', 0.01, timestamp '2024-02-29 12:00:00', '', ?, ?, ?
+            FROM generate_series(1, 10000) n
+            """, category.getCategory_id(), account.getAccount_id(), owner.getId());
+        UUID first = downloads.start(null, owner).downloadId();
+        var page = downloads.page(first, 0, owner);
+        assertEquals(page, downloads.page(first, 0, owner));
+        var rows = all(first);
+        assertEquals(10002, rows.size());
+        var expected = new java.util.HashMap<UUID, Object>();
+        for (var row : rows) assertNull(expected.put(row.syncId(), row.data()));
+        for (var row : all(downloads.start(null, owner).downloadId()))
+            assertEquals(row.data(), expected.remove(row.syncId()));
+        assertTrue(expected.isEmpty());
+        assertTrue(all(downloads.start(first, owner).downloadId()).isEmpty());
+    }
 }

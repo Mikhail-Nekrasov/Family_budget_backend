@@ -354,6 +354,30 @@ class PostgresTransferSyncIntegrationTest {
             """.formatted(transfer, from.getSyncId(), to.getSyncId(), amount, credit, versionField);
     }
 
+    @Test
+    void smallestCurrencyUnitsSurviveRetryAndReversalAtZeroBalance() throws Exception {
+        User owner = saveUser("cent_yen_retry");
+        Account cash = saveAccount(owner, "Cash", "EUR", "0.01");
+        Account yen = saveAccount(owner, "Yen", "JPY", "0");
+        UUID transfer = UUID.randomUUID();
+        UUID create = UUID.randomUUID();
+        UUID delete = UUID.randomUUID();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            send(owner, post("/api/sync/transfers/{commandId}", create),
+                transferBody(transfer, cash, yen, "0.01", "1", null))
+                .andExpect(status().isCreated());
+            assertBalance(cash, "0");
+            assertBalance(yen, "1");
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            send(owner, post("/api/sync/transfers/{commandId}/delete", delete),
+                "{\"syncId\":\"%s\",\"expectedVersion\":0}".formatted(transfer))
+                .andExpect(status().isOk());
+            assertBalance(cash, "0.01");
+            assertBalance(yen, "0");
+        }
+    }
+
     private void assertBalance(Account account, String expected) {
         assertEquals(0, new BigDecimal(expected).compareTo(jdbc.queryForObject(
             "SELECT amount FROM account WHERE account_id = ?", BigDecimal.class, account.getAccount_id()

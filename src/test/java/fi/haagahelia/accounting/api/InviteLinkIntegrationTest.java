@@ -90,4 +90,31 @@ class InviteLinkIntegrationTest extends AbstractGroupApiIntegrationTest {
         for (int i=0;i<10;i++) links.create(id,owner);
         assertThrows(ResponseStatusException.class, () -> links.create(id,owner));
     }
+
+    @Test void expiredLinkCannotBePreviewedOrSubmitted() {
+        long id = create();
+        var guest = createUser("expired_guest");
+        String token = links.create(id, owner).url().split("#")[1];
+        assertEquals(1, entityManager.createNativeQuery(
+                "update group_invite_link set expires_ms = 1 where group_id = ?1")
+                .setParameter(1, id).executeUpdate());
+        for (boolean submit : new boolean[]{false, true}) {
+            var error = assertThrows(ResponseStatusException.class, () -> links.open(token, guest, submit));
+            assertEquals(404, error.getStatusCode().value());
+        }
+        assertTrue(links.list(id, owner).isEmpty());
+        assertTrue(directoryService.directory(guest).isEmpty());
+    }
+
+    @Test void pendingApplicantCannotConsumeAnotherLink() {
+        long id = create();
+        var guest = createUser("repeat_guest");
+        String first = links.create(id, owner).url().split("#")[1];
+        String second = links.create(id, owner).url().split("#")[1];
+        links.open(first, guest, true);
+        var error = assertThrows(ResponseStatusException.class, () -> links.open(second, guest, true));
+        assertEquals(409, error.getStatusCode().value());
+        assertEquals(1, links.list(id, owner).stream().filter(l -> guest.getId().equals(l.applicant())).count());
+        assertFalse(links.open(second, guest, false).member());
+    }
 }

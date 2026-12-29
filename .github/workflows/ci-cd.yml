@@ -1,6 +1,7 @@
 name: Backend CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -27,6 +28,8 @@ jobs:
           cache: maven
 
       - name: Build and run tests
+        env:
+          BUDGET_LOAD: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
 
       - name: Upload test reports

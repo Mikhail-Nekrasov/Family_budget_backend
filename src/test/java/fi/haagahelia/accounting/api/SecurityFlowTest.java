@@ -219,6 +219,7 @@ class SecurityFlowTest {
         var user=registration.registerVerified("changePassword",password,password,email);
         var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user.getUsername(),null);
         var current=tokens.issue(auth.getName());
+        var other=tokens.issue(auth.getName());
         assertThrows(ResponseStatusException.class,()->proofs.start(auth.getName(),"password","wrong",null));
         assertThrows(ResponseStatusException.class, () -> proofs.start(auth.getName(),"password",password,null,"aaaaaaaa"));
         verify(mail).welcome(email); verifyNoMoreInteractions(mail);
@@ -228,6 +229,7 @@ class SecurityFlowTest {
         api.finish(auth,input,request(current));
         assertThrows(ResponseStatusException.class,()->api.finish(auth,input,request(current)));
         assertEquals(auth.getName(),tokens.resolveUsername(current));
+        assertThrows(ResponseStatusException.class, () -> tokens.resolveUsername(other));
     }
     @Autowired org.springframework.test.web.servlet.MockMvc mvc;
     @Autowired tools.jackson.databind.json.JsonMapper json;
