@@ -74,7 +74,7 @@ public class UserAvatars {
         String name = db.queryForObject("SELECT username FROM users WHERE id=? FOR UPDATE", String.class, id);
         if (!actor.getUsername().equals(name)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         String current = db.queryForList("SELECT version FROM user_avatars WHERE user_id=?", UUID.class, id)
-            .stream().map(UUID::toString).findFirst().orElse("none");
+            .stream().map(value -> Objects.requireNonNull(value).toString()).findFirst().orElse("none");
         if (!current.equals(expected)) throw new ResponseStatusException(HttpStatus.CONFLICT);
         if (jpeg == null) {
             db.update("DELETE FROM user_avatars WHERE user_id=?", id);

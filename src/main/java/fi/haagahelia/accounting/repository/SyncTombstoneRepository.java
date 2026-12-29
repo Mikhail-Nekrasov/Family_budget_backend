@@ -58,6 +58,11 @@ public class SyncTombstoneRepository {
         }
     }
 
+    public boolean hasBackupHistory(Long owner, Long account) {
+        return !jdbcTemplate.queryForList("SELECT id FROM backup_transfer_history WHERE user_id=? AND account_id=? LIMIT 1",
+            Long.class, owner, account).isEmpty();
+    }
+
     public boolean accountWasDeleted(Long userId, UUID syncId) {
         Long count = jdbcTemplate.queryForObject(
             """

@@ -77,6 +77,7 @@ class PostgresSyncDownloadIntegrationTest {
     @AfterEach
     void cleanUp() {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbc.update("DELETE FROM backup_transfer_history WHERE user_id IN (?, ?)", owner.getId(), other.getId());
             jdbc.update("DELETE FROM transfer WHERE from_account_id IN (SELECT account_id FROM account WHERE user_id IN (?, ?)) OR to_account_id IN (SELECT account_id FROM account WHERE user_id IN (?, ?))",
                 owner.getId(), other.getId(), owner.getId(), other.getId());
             jdbc.update("DELETE FROM entry WHERE user_id IN (?, ?)", owner.getId(), other.getId());
@@ -482,4 +483,51 @@ class PostgresSyncDownloadIntegrationTest {
         assertFalse(items.stream().anyMatch(item -> item.syncId().equals(foreign.getSyncId())));
     }
 
+
+    @Test
+    void backupLegIsPrivateReadOnlyAndAppliedOnlyOnce() throws Exception {
+        UUID base = downloads.start(null, owner).downloadId();
+        UUID command = UUID.randomUUID(), leg = UUID.randomUUID();
+        String path = "/api/sync/backup/history/" + command;
+        String body = """
+            {"syncId":"%s","accountSyncId":"%s","deltaMinor":-250,"currency":"EUR",
+             "dateTime":"2024-01-03T10:00:00.000Z","description":"Example"}
+            """.formatted(leg, account.getSyncId());
+        mockMvc.perform(post(path).with(user(other.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post(path).with(user(owner.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.syncId").value(leg.toString()));
+        }
+        mockMvc.perform(post(path).with(user(owner.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(body.replace("-250", "-500")))
+            .andExpect(status().isConflict());
+        for (var items : List.of(all(downloads.start(base, owner).downloadId()), all(downloads.start(null, owner).downloadId()))) {
+            var history = find(items, leg).data();
+            assertTrue(history.get("readOnly").asBoolean());
+            assertTrue(history.get("fromAccountOwned").asBoolean());
+            assertFalse(history.get("toAccountOwned").asBoolean());
+            assertEquals(0, new BigDecimal("97.50").compareTo(find(items, account.getSyncId()).data().get("amount").decimalValue()));
+        }
+    }
+
+    @Test
+    void onlyBackupCanRecreateDeletedAccountWithOriginalId() throws Exception {
+        UUID id = account.getSyncId();
+        jdbc.update("INSERT INTO sync_tombstone(user_id,entity_type,sync_id) VALUES(?,'ACCOUNT',?)", owner.getId(), id);
+        jdbc.update("DELETE FROM account WHERE user_id=? AND sync_id=?", owner.getId(), id);
+        String body = """
+            {"syncId":"%s","name":"Cash","amount":100,"iconKey":"cash","currencyCode":"EUR"}
+            """.formatted(id);
+        mockMvc.perform(post("/api/sync/accounts/" + UUID.randomUUID()).with(user(owner.getUsername())).with(csrf())
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        String path = "/api/sync/backup/accounts/" + UUID.randomUUID();
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post(path).with(user(owner.getUsername())).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.syncId").value(id.toString()));
+        }
+        assertTrue(accounts.findOwnedBySyncId(id, owner).isPresent());
+    }
 }

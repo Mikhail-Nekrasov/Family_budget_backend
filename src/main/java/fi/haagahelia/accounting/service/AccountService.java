@@ -139,7 +139,7 @@ public class AccountService {
             || (account.getToTransfers() != null
                 && !account.getToTransfers().isEmpty());
 
-        if (hasEntries || hasTransfers) {
+        if (hasEntries || hasTransfers || syncTombstoneRepository.hasBackupHistory(currentUser.getId(), id)) {
             return false;
         }
 
