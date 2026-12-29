@@ -25,6 +25,73 @@ class SecurityFlowTest {
     @Autowired SecurityProofs proofs;
     @Autowired AuthLimits limits;
     @MockitoBean RegistrationEmailSender mail;
+    private record Login(org.springframework.mock.web.MockHttpSession session, String token) {}
+
+    private Login loginOn(String name, UUID installation) throws Exception {
+        var result = mvc.perform(post("/api/auth/login").with(csrf())
+                .param("username", name).param("password", "strong sample password"))
+                .andExpect(status().isOk()).andReturn();
+        var session = (org.springframework.mock.web.MockHttpSession) result.getRequest().getSession(false);
+        var response = mvc.perform(post("/api/auth/mobile/token").session(session).with(csrf())
+                .header("X-Device-Name", "iPhone 13").header("X-Installation-Id", installation.toString()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var token = json.readTree(response.getContentAsString()).path("refreshToken").asString();
+        assertFalse(token.isBlank());
+        return new Login(session, token);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions restoreLogin(Login login) throws Exception {
+        return mvc.perform(post("/api/auth/mobile/restore").contentType("application/json")
+                .content(json.writeValueAsString(java.util.Map.of("refreshToken", login.token()))));
+    }
+
+    @Test void revokeAllOthersBlocksOfflineSessionsAndKeepsCurrentLogin() throws Exception {
+        String name = "offlineSessions";
+        registration.registerVerified(name, "strong sample password", "strong sample password", "offline-sessions@example.org");
+        var phone = loginOn(name, UUID.randomUUID());
+        var tablet = loginOn(name, UUID.randomUUID());
+        var current = loginOn(name, UUID.randomUUID());
+        var before = mvc.perform(get("/api/auth/security").session(current.session()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals(3, json.readTree(before.getContentAsString()).path("devices").size());
+
+        mvc.perform(post("/api/auth/security/revoke").session(current.session()).with(csrf())
+                .contentType("application/json").content("{\"id\":\"all\"}")).andExpect(status().isOk());
+
+        for (var other : java.util.List.of(phone, tablet)) {
+            mvc.perform(post("/api/sync/downloads").session(other.session()).with(csrf())
+                    .contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
+            restoreLogin(other).andExpect(status().isUnauthorized());
+        }
+        var after = mvc.perform(get("/api/auth/security").session(current.session()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var devices = json.readTree(after.getContentAsString()).path("devices");
+        assertEquals(1, devices.size());
+        assertTrue(devices.get(0).path("current").asBoolean());
+        restoreLogin(current).andExpect(status().isOk());
+    }
+
+    @Test void sameModelDifferentInstallationsAndExplicitLogout() throws Exception {
+        String name = "knownPhone";
+        String email = "known-phone@example.org";
+        registration.registerVerified(name, "strong sample password", "strong sample password", email);
+        UUID installation = UUID.randomUUID();
+        var first = loginOn(name, installation);
+        verify(mail).notifyChange(eq(email), any(SecurityMail.Message.class));
+        mvc.perform(post("/api/auth/mobile/revoke").contentType("application/json")
+                .content(json.writeValueAsString(java.util.Map.of("refreshToken", first.token()))))
+                .andExpect(status().is2xxSuccessful());
+        restoreLogin(first).andExpect(status().isUnauthorized());
+        var again = loginOn(name, installation);
+        verify(mail, times(1)).notifyChange(eq(email), any(SecurityMail.Message.class));
+        var another = loginOn(name, UUID.randomUUID());
+        verify(mail, times(2)).notifyChange(eq(email), any(SecurityMail.Message.class));
+        var profile = mvc.perform(get("/api/auth/security").session(another.session()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals(2, json.readTree(profile.getContentAsString()).path("devices").size());
+        restoreLogin(again).andExpect(status().isOk());
+    }
+
 
     @Test void missingVerificationPurposeIsRejected() {
         var rejected = assertThrows(ResponseStatusException.class,
