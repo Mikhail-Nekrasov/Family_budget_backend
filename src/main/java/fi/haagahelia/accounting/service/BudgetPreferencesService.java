@@ -21,7 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class BudgetPreferencesService {
-    public record Preferences(String revision, JsonNode settings) {}
+    public record Preferences(String revision, JsonNode settings) {
+        public boolean isDisplaySupported() { return true; }
+    }
     private record Stored(long version, ObjectNode settings) {}
     private static final String ACCOUNT_ORDER = "order:account";
 
@@ -58,7 +60,10 @@ public class BudgetPreferencesService {
         for (var property : changes.properties()) {
             String key = property.getKey();
             JsonNode value = property.getValue();
-            if (owned.containsKey(key)) {
+            if (key.startsWith("display:")) {
+                if (!validDisplay(key, value)) throw invalid();
+                next.set(key, value);
+            } else if (owned.containsKey(key)) {
                 if (!value.isArray()) throw invalid();
                 var ids = new HashSet<UUID>();
                 var cleaned = json.createArrayNode();
@@ -99,7 +104,9 @@ public class BudgetPreferencesService {
         var result = json.createObjectNode();
         for (var property : stored.settings().properties()) {
             String key = property.getKey();
-            if (owned.containsKey(key)) {
+            if (key.startsWith("display:")) {
+                if (validDisplay(key, property.getValue())) result.set(key, property.getValue());
+            } else if (owned.containsKey(key)) {
                 var filtered = result.putArray(key);
                 property.getValue().forEach(item -> {
                     if (owned.get(key).contains(parseId(item.asString()))) filtered.add(item.asString());
@@ -137,6 +144,15 @@ public class BudgetPreferencesService {
     private boolean owns(Map<String, Set<UUID>> owned, String entity, UUID id) {
         return "account".equals(entity) ? owned.get(ACCOUNT_ORDER).contains(id)
             : "category".equals(entity) && (owned.get("order:INCOME").contains(id) || owned.get("order:EXPENSE").contains(id));
+    }
+
+    private boolean validDisplay(String key, JsonNode value) {
+        return switch (key) {
+            case "display:plainBackground" -> value.isBoolean();
+            case "display:sectorOrder" -> value.isString()
+                && Set.of("listOrder", "amountDescending", "amountAscending").contains(value.asString());
+            default -> false;
+        };
     }
 
     private boolean validAppearance(String entity, String field, JsonNode value) {
